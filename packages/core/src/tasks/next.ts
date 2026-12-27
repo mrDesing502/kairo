@@ -27,12 +27,22 @@ export function nextTask(tasks: Task[], device: Device, today: string): Task | n
   return rankTasks(tasks, device, today)[0] ?? null
 }
 
-const STOP_WORDS = new Set(['el', 'la', 'los', 'las', 'un', 'una', 'de', 'del', 'a', 'al', 'para', 'con'])
+const STOP_WORDS = new Set(['el', 'la', 'los', 'las', 'un', 'una', 'de', 'del', 'al', 'para', 'con'])
+const LABELLED = new Set(['plan', 'opcion', 'bloque', 'parte', 'fase', 'version', 'tipo', 'grupo', 'anexo', 'sala', 'modulo', 'piso'])
+const AFTER_LABEL = new Set(['de', 'del', 'para', 'con', 'y'])
 
-const words = (text: string) =>
-  fold(text.normalize('NFC'))
+/** La «a» es preposición salvo cuando nombra algo («plan A», «anexo a»). */
+function isLabel(all: string[], index: number): boolean {
+  const next = all[index + 1]
+  return next === undefined || AFTER_LABEL.has(next) || LABELLED.has(all[index - 1] ?? '')
+}
+
+function words(text: string): string[] {
+  const all = fold(text.normalize('NFC'))
     .split(/[^\p{L}\p{N}]+/u)
-    .filter((word) => word !== '' && !STOP_WORDS.has(word))
+    .filter((word) => word !== '')
+  return all.filter((word, index) => (word === 'a' ? isLabel(all, index) : !STOP_WORDS.has(word)))
+}
 
 /** Igual al título, seguido dentro del título o con todas sus palabras sueltas. */
 function score(title: string[], query: string[]): number {
@@ -52,6 +62,6 @@ export function findTasks(tasks: Task[], query: string): Task[] {
       return { task, length: title.length, score: score(title, wanted) }
     })
     .filter((match) => match.score > 0)
-    .sort((a, b) => b.score - a.score || a.length - b.length || byText(a.task.createdAt, b.task.createdAt))
+    .sort((a, b) => b.score - a.score || a.length - b.length || byText(a.task.createdAt, b.task.createdAt) || byText(a.task.id, b.task.id))
     .map((match) => match.task)
 }

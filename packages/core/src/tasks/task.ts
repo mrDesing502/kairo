@@ -77,6 +77,15 @@ export function createTask(
 
 export function editTask(task: Task, patch: Partial<TaskFields>, clock: Clock): Task {
   const clean = patch.title === undefined ? patch : { ...patch, title: patch.title.trim() }
+  // Los dos cambian juntos y solo por completeTask y reopenTask.
+  const { status, doneAt } = clean
+  const current = task.fields.status
+  if (status !== undefined && status !== current && (status === 'hecha' || current === 'hecha')) {
+    throw new Error('Para completar o reabrir una tarea usa completeTask o reopenTask')
+  }
+  if (doneAt !== undefined && doneAt !== task.fields.doneAt) {
+    throw new Error('doneAt solo lo fijan completeTask y reopenTask')
+  }
   const next = editRecord(task, clean, clock)
   if (next === task) return task
 

@@ -142,3 +142,24 @@ describe('taskSchema y taskFieldsSchema', () => {
     expect(taskFieldsSchema.safeParse({ ...task.fields, dueTime: '10:00' }).success).toBe(false)
   })
 })
+
+describe('revisión: status y doneAt en editTask', () => {
+  const done = completeTask(make(), clockAt(2000), DONE)
+
+  it.each<[string, ReturnType<typeof make>, Partial<TaskFields>]>([
+    ['pasar a hecha', make(), { status: 'hecha' }],
+    ['pasar a hecha con su hora', make(), { status: 'hecha', doneAt: DONE }],
+    ['poner doneAt suelto', make(), { doneAt: DONE }],
+    ['borrar doneAt de una hecha', done, { doneAt: null }],
+    ['sacar de hecha', done, { status: 'pendiente' }],
+    ['archivar una hecha', done, { status: 'archivada' }],
+  ])('rechaza %s', (_name, task, patch) => {
+    expect(() => editTask(task, patch, clockAt(3000))).toThrow()
+  })
+
+  it('permite en_curso, archivada y repetir los valores actuales', () => {
+    expect(editTask(make(), { status: 'en_curso' }, clockAt(3000)).fields.status).toBe('en_curso')
+    expect(editTask(make(), { status: 'archivada', doneAt: null }, clockAt(3000)).fields.status).toBe('archivada')
+    expect(editTask(done, { status: 'hecha', doneAt: DONE, notes: 'n' }, clockAt(3000)).fields.notes).toBe('n')
+  })
+})

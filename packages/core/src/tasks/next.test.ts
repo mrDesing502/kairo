@@ -65,3 +65,17 @@ describe('findTasks', () => {
     expect(findTasks(tasks, query)).toEqual([])
   })
 })
+
+describe('revisión: letras sueltas y desempate', () => {
+  it('«plan A» no coincide con «plan B»', () => {
+    const tasks = [task('b', { title: 'Revisar plan B' })]
+    expect(findTasks(tasks, 'el plan A')).toEqual([])
+    expect(ids(findTasks([...tasks, task('a', { title: 'Revisar plan A' })], 'el plan a'))).toEqual(['a'])
+    expect(ids(findTasks([task('c', { title: 'Llamar a Carlos' })], 'llamar Carlos'))).toEqual(['c'])
+  })
+
+  it('con todo lo demás igual, desempata por id', () => {
+    const same = [task('z', { title: 'Pagar' }), task('a', { title: 'Pagar' })]
+    expect(ids(findTasks(same, 'pagar'))).toEqual(['a', 'z'])
+  })
+})

@@ -1,4 +1,4 @@
-import { extractDue } from './dates.js'
+import { extractDue, startsWithDate } from './dates.js'
 import type { TaskFields } from './task.js'
 import { fold, NUMBER, toNumber } from './text.js'
 
@@ -13,6 +13,7 @@ export type Command =
   | { kind: 'permiso'; target: string | null; minutes: number; reason: string }
   | { kind: 'desconocido'; text: string }
 
+const MAX_INPUT = 500
 const WAKE = /^(?:(?:oye|hey) )?kairo(?![a-z])[\s,:.]*/
 const URGENT = /^urgente(?![a-z])/
 const ASSIGNEE = /^para (?:(?<mac>la mac(?: mini)?)|(?<pc>la pc)|(?<telefono>el (?:telefono|celular)))(?![a-z])/
@@ -36,6 +37,17 @@ function skip(phrase: Phrase, pattern: RegExp): { rest: Phrase; match: RegExpExe
   return { rest: slice(after, SEPARATOR.exec(after.norm)?.[0].length ?? 0), match }
 }
 
+/** «para la PC nueva» habla de la PC, no la asigna: detrás debe venir el encargo o su fecha. */
+function namesDevice(before: Phrase, { rest, match }: { rest: Phrase; match: RegExpExecArray }): boolean {
+  return (
+    /^\s*[,:]/.test(before.norm.slice(match[0].length)) ||
+    // Una palabra con mayúscula inicial es un nombre («PC Gamer»), no un verbo.
+    (INFINITIVE.test(rest.norm) && !/^\p{Lu}\p{Ll}/u.test(rest.text)) ||
+    URGENT.test(rest.norm) ||
+    startsWithDate(rest.norm)
+  )
+}
+
 /** Palabras de activación al inicio («anota», «urgente», «para la Mac»). `null` si no hay una clara. */
 function parseCreate(phrase: Phrase, now: Date): Command | 'sin_activacion' | null {
   const extra: Partial<TaskFields> = {}
@@ -46,7 +58,8 @@ function parseCreate(phrase: Phrase, now: Date): Command | 'sin_activacion' | nu
 
   for (;;) {
     const urgent = skip(rest, URGENT)
-    const assignee = urgent ? null : skip(rest, ASSIGNEE)
+    const named = urgent ? null : skip(rest, ASSIGNEE)
+    const assignee = named && namesDevice(rest, named) ? named : null
     const create = urgent || assignee || verb !== undefined ? null : skip(rest, CREATE)
     const step = urgent ?? assignee ?? create
     if (!step) break
@@ -67,7 +80,10 @@ function parseCreate(phrase: Phrase, now: Date): Command | 'sin_activacion' | nu
   }
 
   rest = skip(rest, /^(?:la |una )?tarea\s*:/)?.rest ?? rest
-  if (verb === 'recuerdame') rest = skip(rest, /^que(?= )/)?.rest ?? rest
+  // «anota que…» sobra; «anota qué sigue» no.
+  if (verb !== undefined && /^que (?!sigue|tengo|hay|hago|me toca)/i.test(rest.text)) {
+    rest = skip(rest, /^que(?= )/)?.rest ?? rest
+  }
 
   const due = extractDue(rest.text, rest.norm, now)
   let title = due.title.replace(/^[\s,:;.]+|[\s,:;.!]+$/g, '')
@@ -77,9 +93,10 @@ function parseCreate(phrase: Phrase, now: Date): Command | 'sin_activacion' | nu
 }
 
 const FOCUS = '(?:el )?(?:enfoque|bloqueo|pomodoro)'
+const FOCUS_PHRASE = `${FOCUS}(?: por hoy)?`
 const FOCUS_ACTIONS: [FocusAction, RegExp][] = [
   ['pausar', new RegExp(`^(?:pausa|pausar) ${FOCUS}$`)],
-  ['terminar', new RegExp(`^(?:termina|terminar|termine|finaliza|finalizar|quita|desactiva) ${FOCUS}$`)],
+  ['terminar', new RegExp(`^(?:ya )?(?:termina|terminar|termine|finaliza|finalizar|quita|desactiva)(?: con)? ${FOCUS_PHRASE}$`)],
   ['reanudar', new RegExp(`^(?:reanuda|reanudar|continua|continuar)(?: con)? ${FOCUS}$`)],
   ['dia_libre', /^(?:(?:hoy es|marca hoy como) )?(?:(?:un|mi) )?dia libre$/],
 ]
@@ -125,6 +142,8 @@ function parsePermit({ text, norm }: Phrase): Command | null {
   return null
 }
 
+const BEFORE_VERB = /^(?:la tarea(?: de)?[:,]? |de )(?=\p{L}+(?:ar|er|ir)(?:me|te|se|nos|le|les|lo|la|los|las)*(?!\p{L}))/u
+
 /** Órdenes que solo valen si son la frase completa. */
 function parseOrder(phrase: Phrase): Command | null {
   const start = /^(?:[\s¿¡]|por favor[\s,]+)*/.exec(phrase.norm)?.[0].length ?? 0
@@ -153,14 +172,21 @@ function parseOrder(phrase: Phrase): Command | null {
   if (permit) return permit
 
   const done = /^(?:(?:ya )?(?:termine|complete)(?: con)?|ya hice|completa la tarea|marca como (?:hecha|completada|lista)(?: la tarea)?)[\s,:]+(?=\S)/.exec(norm)
-  return done ? { kind: 'completar', query: order.text.slice(done[0].length) } : null
+  if (!done) return null
+  const after = slice(order, done[0].length)
+  // «la tarea de pagar el hosting» → «pagar el hosting»; «la tarea de matemáticas» se deja entera.
+  const query = skip(after, BEFORE_VERB)?.rest ?? after
+  return new RegExp(`^${FOCUS_PHRASE}$`).test(query.norm) ? null : { kind: 'completar', query: query.text }
 }
 
 /** Interpreta una orden dictada o escrita. Ante la duda devuelve `desconocido`, sin adivinar. */
 export function parseCommand(text: string, now: Date): Command {
+  // El tope evita que un texto enorme haga lentas las búsquedas.
+  if (text.length > MAX_INPUT) return { kind: 'desconocido', text }
   const clean = text.normalize('NFC').replace(/\s+/g, ' ').trim()
   const whole: Phrase = { text: clean, norm: fold(clean) }
-  const phrase = skip(whole, WAKE)?.rest ?? whole
+  const awake = skip(whole, WAKE)?.rest ?? whole
+  const phrase = skip(awake, /^por favor(?![a-z])/)?.rest ?? awake
 
   const created = parseCreate(phrase, now)
   const command = created === 'sin_activacion' ? parseOrder(phrase) : created

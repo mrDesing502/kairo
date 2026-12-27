@@ -161,3 +161,97 @@ describe('zona de Guatemala', () => {
     expect(parseCommand('Anota pagar a las 8', late)).toEqual(crear('pagar', { dueOn: '2026-12-28', dueTime: '08:00' }))
   })
 })
+
+const sinFecha = (title: string) => [`Anota ${title}`, crear(title)] as [string, Command]
+const completar = (query: string): Command => ({ kind: 'completar', query })
+const el = (title: string, dueOn: string, dueTime: string | null = null) => crear(title, { dueOn, dueTime })
+
+describe('revisión: fecha en un extremo y hora en el otro', () => {
+  check([
+    ['Recuérdame mañana llamar a Ana a las 3', el('llamar a Ana', '2026-12-28', '15:00')],
+    ['Anota el viernes llamar a Carlos a las 3', el('llamar a Carlos', '2027-01-01', '15:00')],
+    ['Recuérdame llamar mañana a Carlos a las 3', crear('llamar mañana a Carlos a las 3')],
+    sinFecha('revisar la reunión del lunes con Ana a las 3'),
+    sinFecha('llamar mañana a Ana el viernes'),
+    ['Anota mañana llamar a Ana el viernes', crear('mañana llamar a Ana el viernes')],
+    ['Anota revisar lo del lunes el viernes', el('revisar lo del lunes', '2027-01-01')],
+    ['Anota a las 3 llamar a Ana mañana', el('llamar a Ana', '2026-12-28', '15:00')],
+    ['Anota a las 3 llamar a Ana a las 5', crear('a las 3 llamar a Ana a las 5')],
+  ])
+})
+
+describe('revisión: terminar el enfoque no completa tareas', () => {
+  check([
+    ['Ya terminé el enfoque', enfoque('terminar')],
+    ['terminé el enfoque', enfoque('terminar')],
+    ['ya termine con el pomodoro', enfoque('terminar')],
+    ['completa la tarea el enfoque', desconocido('completa la tarea el enfoque')],
+  ])
+})
+
+describe('revisión: el equipo solo con coma, dos puntos, infinitivo o fecha', () => {
+  check([
+    sinFecha('para la PC nueva comprar memoria'),
+    sinFecha('para el celular de mamá un cargador'),
+    ['Anota para la PC: comprar memoria', crear('comprar memoria', { assignee: 'pc' })],
+    ['Anota para la Mac mañana revisar logs', crear('revisar logs', { assignee: 'mac', dueOn: '2026-12-28' })],
+  ])
+})
+
+describe('revisión: horas y pasado que no deben adivinarse', () => {
+  check([
+    sinFecha('llamar esta noche a las 12'),
+    sinFecha('llamar mañana por la noche a las 2'),
+    ['Anota llamar mañana por la mañana a las 3', el('llamar', '2026-12-28', '03:00')],
+    sinFecha('reclamar el cobro que hicieron el lunes'),
+    sinFecha('revisar el pago que llegó el viernes'),
+    sinFecha('buscar el archivo que envié el lunes'),
+    ['Anota comprar café el lunes', el('comprar café', '2026-12-28')],
+  ])
+})
+
+describe('revisión: formas comunes de dictado', () => {
+  check([
+    ['Anota llamar a las 3pm', el('llamar', '2026-12-27', '15:00')],
+    ['Anota llamar a las 3 p. m.', el('llamar', '2026-12-27', '15:00')],
+    ['Anota llamar a las 15 horas', el('llamar', '2026-12-27', '15:00')],
+    ['Anota llamar a las 3 y 15', el('llamar', '2026-12-27', '15:15')],
+    ['Anota llamar a las 12 del mediodía', el('llamar', '2026-12-27', '12:00')],
+    ['Anota pagar en dos días', el('pagar', '2026-12-29')],
+    ['Anota pagar en 3 días', el('pagar', '2026-12-30')],
+    ['Anota pagar en una semana', el('pagar', '2027-01-03')],
+    sinFecha('hacer la tarea en dos horas'),
+    ['Anota pagar el 31', el('pagar', '2026-12-31')],
+    ['Anota pagar antes del 15', el('pagar', '2027-01-15')],
+    sinFecha('pagar el 32'),
+    ['Anota pagar el hosting viernes', el('pagar el hosting', '2027-01-01')],
+    sinFecha('llamar a Domingo'),
+    sinFecha('viajar a Santo Domingo'),
+    sinFecha('revisar el informe del viernes'),
+    ['Por favor, anota pagar la luz', crear('pagar la luz')],
+    ['Anota que pagar la luz', crear('pagar la luz')],
+    ['terminé la tarea de pagar el hosting', completar('pagar el hosting')],
+    ['ya terminé de pagar la luz', completar('pagar la luz')],
+    ['terminé la tarea de matemáticas', completar('la tarea de matemáticas')],
+  ])
+
+  it('en febrero, «el 31» es el de marzo', () => {
+    const feb = new Date('2027-02-10T16:00:00.000Z')
+    expect(parseCommand('Anota pagar el 31', feb)).toEqual(el('pagar', '2027-03-31'))
+  })
+})
+
+describe('revisión: límite de entrada', () => {
+  it('más de 500 caracteres es desconocido; 500 todavía se lee', () => {
+    const long = `Anota llamar${' '.repeat(489)}`
+    expect(parseCommand(long, NOW)).toEqual(desconocido(long))
+    expect(parseCommand(long.slice(0, 500), NOW)).toEqual(crear('llamar'))
+  })
+})
+
+describe('revisión: bordes hallados al corregir', () => {
+  check([
+    ['Anota mañana por la tarde llamar a Ana', el('llamar a Ana', '2026-12-28')],
+    sinFecha('para la PC Gamer comprar RAM'),
+  ])
+})
