@@ -104,14 +104,14 @@ editRecord<F>(rec: Rec<F>, patch: Partial<F>, clock: Clock): Rec<F>  // sella so
 mergeRecord<F>(a: Rec<F>, b: Rec<F>): Rec<F>                         // gana el sello mayor; createdAt, el menor
 ```
 
-- [ ] Inicializar git con `main` y `dev`, workspaces `packages/*` y `apps/*`, y CI con lint, tipos, pruebas y build.
-- [ ] Pruebas en rojo:
+- [x] Inicializar git con `main` y `dev`, workspaces `packages/*` y `apps/*`, y CI con lint, tipos, pruebas y build.
+- [x] Pruebas en rojo:
   - Fusionar `a` con `b` da lo mismo que `b` con `a`; repetirlo no cambia nada.
   - Un equipo completa y otro edita el título después: queda `hecha` con el título nuevo.
   - Reloj una hora atrasado: tras `observe(remoto)`, `tick()` supera al sello remoto.
   - `tick()` crece aunque `now()` retroceda, y sigue creciendo al reiniciar desde `last`.
   - Dos registros con el mismo id calculado y distinto `createdAt` se fusionan en uno.
-- [ ] Implementar y ver las pruebas en verde.
+- [x] Implementar y ver las pruebas en verde.
 
 ### Tarea 2: Tareas, órdenes en español y «¿qué sigue?»
 
