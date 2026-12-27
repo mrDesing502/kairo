@@ -1,0 +1,14 @@
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+.env
+.env.*
+!.env.example
+*.sqlite
+*.sqlite-*
+supabase/.temp/
+supabase/.branches/
+.superpowers/
+graphify-out/
+.claude/settings.local.json

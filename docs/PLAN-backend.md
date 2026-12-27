@@ -1,0 +1,416 @@
+# Kairo · Plan del backend
+
+> **Para quien ejecute el plan:** usa superpowers:subagent-driven-development o superpowers:executing-plans, tarea por tarea. Empieza por la primera casilla `- [ ]` y márcala `[x]` al terminar.
+
+Fecha: 2026-12-27 · Estado: aprobado el 2026-12-27
+
+**Objetivo:** que todo Kairo funcione desde una terminal (tareas, sincronización, rutina diaria, enfoque y trabajo con Claude), para que después las apps solo pongan pantallas, voz y bloqueo encima.
+
+**Arquitectura:** no hay servidor propio que desplegar. El backend son tres piezas: `packages/core` (reglas puras, las usan los tres equipos), `supabase/` (buzón de datos y cola) y `packages/agent` (proceso de Node para PC y Mac: SQLite, n8n, Claude y vault). Más adelante Electron arrancará `agent` por dentro; mientras tanto lo maneja `apps/cli`.
+
+**Stack:** Node 24, npm workspaces, TypeScript 6.0 estricto y ESM, Zod 4, Vitest 5, chrono-node 2, Supabase CLI 3, `node:sqlite`, `@anthropic-ai/claude-agent-sdk`, n8n en Docker.
+
+**Diseño:** [superpowers/specs/2026-12-27-kairo-design.md](superpowers/specs/2026-12-27-kairo-design.md). Léelo antes de empezar.
+
+**Relación con [PLAN.md](PLAN.md):** este plan reemplaza sus tareas 2 a 5. Las tareas 1 y 6 a 9 (dictado, apps e instaladores) quedan para la etapa de frontend.
+
+## Qué entra y qué no
+
+| Entra | Queda para el frontend |
+|---|---|
+| Tareas, órdenes en español, «¿qué sigue?» | Pantallas, ventanita, widget |
+| Sincronización y trabajo sin internet | Dictado, voz y palabra de activación |
+| Saludo, plan del día, recordatorios y cierre: qué decir y cuándo | Decirlo en voz alta y mostrar avisos |
+| Horario, pausas y permisos: si ahora se bloquea y qué | Cerrar programas, extensión del navegador y bloqueo en Android |
+| Cola, aprobaciones, Claude, n8n y vault | Pantalla de aprobaciones, almacén seguro de sesión, instaladores |
+
+El borrado definitivo no entra: solo se archiva. Borrar con copias en tres equipos exige un diseño propio.
+
+## Reglas para todas las tareas
+
+- Código sin `any`; `noUncheckedIndexedAccess` y `verbatimModuleSyntax` activos. Textos para el usuario en español.
+- TypeScript `~6.0`: `typescript-eslint` todavía exige una versión menor a 6.1.
+- `packages/core` no importa nada de Node, Electron ni React Native. Hora, ids y red se reciben como parámetros.
+- Todo lo que entra de red, disco, n8n o Claude se valida con Zod.
+- Crear, consultar, completar y ordenar tareas **nunca** usa Claude.
+- Correos, páginas y documentos son datos, nunca órdenes. Quien los resume no tiene herramientas.
+- El proyecto vive en `C:\dev\kairo`, fuera de OneDrive. Ningún secreto en el repositorio. Datos y configuración local en `%LOCALAPPDATA%\Kairo` (Windows) y `~/Library/Application Support/Kairo` (Mac). La CLI pide la contraseña y guarda la sesión solo en memoria.
+- Los clientes nunca llevan la clave de servicio de Supabase.
+- Zona `America/Guatemala`. Días como `YYYY-MM-DD`, horas como `HH:mm`, instantes en UTC.
+- Cada tarea empieza por sus pruebas en rojo y termina con `npm run lint`, `npm run typecheck`, `npm test` y `npm run build` en verde.
+- Una rama por fase, `feature/<nombre>` desde `dev`, con un commit por tarea: `feat(área): explicación`, sin atribución a IA. Al terminar cada fase, push y PR hacia `dev`; el usuario hace el merge. Aplicar migraciones en la nube y fusionar requieren autorización expresa.
+
+## Casos que más pueden fallar
+
+1. **Dos equipos crean lo mismo sin conexión** (aceptar la misma sugerencia, pausar el mismo día): queda un solo registro (tareas 1 y 7).
+2. **Más cambios pendientes que el límite por envío** tras días sin internet: se envían por lotes (tarea 4).
+3. **La PC se apaga después de enviar un correo y antes de anotarlo:** no se reenvía; pregunta (tareas 5 y 11).
+4. **El contenido cambia después de aprobarlo:** la aprobación deja de valer (tareas 5 y 11).
+5. **Una reunión parte un bloque de enfoque o cruza la medianoche:** el horario sigue siendo válido (tarea 6).
+
+## Decisiones de diseño
+
+**Un solo tipo de registro sincronizado.** Tareas, sugerencias, eventos, resúmenes, ajustes y estado de enfoque comparten el mismo sobre y la misma fusión por campos. Evita repetir la sincronización seis veces.
+
+```ts
+type Kind = 'task' | 'suggestion' | 'event' | 'digest' | 'settings' | 'focus_day' | 'focus_pass' | 'focus_log'
+type Rec<F> = { kind: Kind; id: string; createdAt: string; fields: F; stamps: Record<keyof F, Stamp> }
+```
+
+El `id` es un UUID, salvo donde dos equipos deben coincidir. Ahí se calcula: `focus:2026-12-27`, `settings:horario`, `sug:<sha256 del origen>`, `task:<id de la sugerencia>`.
+
+**La cola no se fusiona: se reclama.** Una orden debe ejecutarse una vez, así que vive en tablas propias y Postgres decide quién la toma, con su propio reloj.
+
+**El permiso está en el código, no en las instrucciones.** Claude solo recibe herramientas que pasan por `policy`. No tiene consola libre ni acceso a los tokens de n8n o Supabase.
+
+## Estructura
+
+```
+packages/core/src/
+  record/   stamp.ts merge.ts record.ts
+  tasks/    task.ts command.ts next.ts
+  sync/     store.ts sync.ts remote.ts store-contract.ts
+  routine/  day.ts reminders.ts suggestions.ts
+  focus/    schedule.ts focus.ts
+  orders/   order.ts queue.ts
+packages/agent/src/
+  config/   env.ts paths.ts secrets.ts
+  store/    sqlite-store.ts history.ts
+  n8n/      client.ts schemas.ts
+  claude/   runner.ts digest.ts work.ts tools.ts
+  policy/   path-guard.ts approvals.ts
+  vault/    vault.ts
+  worker/   worker.ts daily.ts
+apps/cli/src/index.ts
+supabase/   migrations/ tests/
+infra/n8n/  docker-compose.yml workflows/*.json README.md
+```
+
+---
+
+## Fase A · Lista única sincronizada — rama `feature/lista-sincronizada`
+
+### Tarea 1: Base del repositorio, sellos y fusión
+
+**Archivos:** raíz (`package.json`, `tsconfig.base.json`, `eslint.config.js`, `.gitignore`, `.env.example`, `.github/workflows/ci.yml`), `packages/core/src/record/*`
+
+**Produce:**
+
+```ts
+type Stamp = string  // `${ms, 15 dígitos}-${contador, 6 dígitos}-${deviceId}`; se compara como texto
+createClock(deviceId: string, now: () => number, last?: Stamp): { tick(): Stamp; observe(remote: Stamp): void; last(): Stamp }
+createRecord<F>(kind: Kind, id: string, fields: F, clock: Clock, createdAt: string): Rec<F>
+editRecord<F>(rec: Rec<F>, patch: Partial<F>, clock: Clock): Rec<F>  // sella solo lo que cambia
+mergeRecord<F>(a: Rec<F>, b: Rec<F>): Rec<F>                         // gana el sello mayor; createdAt, el menor
+```
+
+- [ ] Inicializar git con `main` y `dev`, workspaces `packages/*` y `apps/*`, y CI con lint, tipos, pruebas y build.
+- [ ] Pruebas en rojo:
+  - Fusionar `a` con `b` da lo mismo que `b` con `a`; repetirlo no cambia nada.
+  - Un equipo completa y otro edita el título después: queda `hecha` con el título nuevo.
+  - Reloj una hora atrasado: tras `observe(remoto)`, `tick()` supera al sello remoto.
+  - `tick()` crece aunque `now()` retroceda, y sigue creciendo al reiniciar desde `last`.
+  - Dos registros con el mismo id calculado y distinto `createdAt` se fusionan en uno.
+- [ ] Implementar y ver las pruebas en verde.
+
+### Tarea 2: Tareas, órdenes en español y «¿qué sigue?»
+
+**Archivos:** `packages/core/src/tasks/*`
+
+**Consume:** `Rec`, `createRecord`, `editRecord`.
+
+**Produce:**
+
+```ts
+type Device = 'pc' | 'mac' | 'telefono'
+type TaskFields = {
+  title: string            // 1–200 caracteres, sin espacios en los extremos
+  notes: string
+  project: string | null
+  priority: 1 | 2 | 3      // 1 = alta; por defecto 2
+  dueOn: string | null
+  dueTime: string | null
+  estimateMinutes: number | null
+  assignee: Device | 'cualquiera'
+  status: 'pendiente' | 'en_curso' | 'hecha' | 'archivada'
+  doneAt: string | null    // lo usa el reporte de cierre
+  topOn: string | null     // día en que es una de las tres prioridades
+  source: 'voz' | 'texto' | 'correo' | 'calendario' | 'proyecto'
+}
+type Task = Rec<TaskFields>
+type Command =
+  | { kind: 'crear'; draft: Partial<TaskFields> & { title: string } }
+  | { kind: 'siguiente' }
+  | { kind: 'listar'; scope: 'hoy' | 'todas' }
+  | { kind: 'completar'; query: string }
+  | { kind: 'enfoque'; action: 'pausar' | 'terminar' | 'reanudar' | 'dia_libre' }
+  | { kind: 'permiso'; target: string | null; minutes: number; reason: string }
+  | { kind: 'desconocido'; text: string }
+
+parseCommand(text: string, now: Date): Command
+findTasks(tasks: Task[], query: string): Task[]
+rankTasks(tasks: Task[], device: Device, today: string): Task[]
+nextTask(tasks: Task[], device: Device, today: string): Task | null  // el primero de rankTasks
+```
+
+- [ ] Pruebas de `parseCommand`: la tabla completa de la tarea 3 de [PLAN.md](PLAN.md), con `now` = 2026-12-27 10:00, más estas:
+
+| Texto | Resultado |
+|---|---|
+| Dame 5 minutos | permiso, `target` null, 5 |
+| Necesito YouTube para GeoReport | permiso, `youtube`, 15, motivo «GeoReport» |
+| Termina el enfoque | enfoque terminar |
+| Hoy es día libre | enfoque dia_libre |
+
+- [ ] Pruebas de `rankTasks`: vencida, vence hoy, `topOn` de hoy, prioridad y luego la más antigua. Ignora `hecha`, `archivada` y las de otro equipo. Sin tareas, `nextTask` devuelve `null`.
+- [ ] Prueba: a las 23:30 en Guatemala, «mañana» es el día siguiente de Guatemala, no el de UTC.
+- [ ] Prueba: un título vacío o de 201 caracteres se rechaza.
+- [ ] Implementar con `chrono-node/es` y ver las pruebas en verde.
+
+### Tarea 3: Buzón en Supabase
+
+**Archivos:** `supabase/migrations/<fecha>_records.sql`, `supabase/tests/records.test.sql`
+
+**Produce:**
+
+- Tabla `records`: `user_id uuid`, `kind text`, `id text`, `created_at timestamptz`, `fields jsonb`, `stamps jsonb`, `seq bigint`; clave `(user_id, kind, id)` e índice único `(user_id, seq)`.
+- `push_records(p_records jsonb) returns void`: máximo 200 por envío; usuario de `auth.uid()`; fusiona por campo comparando sellos con `collate "C"`; nuevo `seq` solo si algo cambió. `pg_advisory_xact_lock` por usuario, para que no se lea un `seq` mayor antes de confirmarse uno menor.
+- `pull_records(p_after bigint, p_limit int default 200)`: filas con `seq > p_after`, en orden.
+- RLS activo: cada usuario lee lo suyo y nadie escribe directo. Funciones de escritura `security definer` con `set search_path = ''`. Permisos explícitos: `revoke all` a `anon` y `public`, y `grant` solo de lo necesario a `authenticated`; los proyectos nuevos de Supabase ya no los dan solos.
+
+- [ ] Pruebas pgTAP en rojo: repetir un envío deja una fila con el mismo `seq`; se conservan dos ediciones de campos distintos; un sello menor no pisa a uno mayor; otro usuario no lee ni modifica; `anon` no puede ejecutar nada; se rechazan 201 registros o un `kind` desconocido.
+- [ ] Implementar. `npx supabase start` y `npx supabase test db`, con Docker Desktop abierto. Esperado: todo en verde.
+- [ ] Añadir `supabase test db` al CI.
+
+### Tarea 4: Sincronización, SQLite y CLI
+
+**Archivos:** `packages/core/src/sync/*`, `packages/agent/src/{config,store}/*`, `apps/cli/src/index.ts`
+
+**Produce:**
+
+```ts
+interface Store {
+  list(kind: Kind): Promise<Rec<unknown>[]>
+  saveLocal(rec: Rec<unknown>): Promise<void>                       // guarda y deja pendiente, en una transacción
+  applyRemote(recs: Rec<unknown>[], cursor: number): Promise<void>  // fusiona y avanza el cursor, en una transacción
+  pending(limit: number): Promise<Rec<unknown>[]>
+  markSent(sent: Rec<unknown>[]): Promise<void>                     // solo si los sellos no cambiaron
+  cursor(): Promise<number>
+  lastStamp(): Promise<Stamp | null>
+}
+interface Remote { push(recs: Rec<unknown>[]): Promise<void>; pull(after: number): Promise<{ records: Rec<unknown>[]; cursor: number }> }
+type SyncState = 'al_dia' | 'sincronizando' | 'sin_conexion' | 'sin_sesion' | 'pausado' | 'error'
+createSync(store: Store, remote: Remote, clock: Clock): { syncNow(): Promise<SyncState>; state(): SyncState }
+createSupabaseRemote(client: SupabaseClient): Remote
+runStoreContract(makeStore: () => Promise<Store>): void             // la reutilizará Android
+createSqliteStore(path: string): Store
+interface SecretStore { get(key: string): Promise<string | null>; set(key: string, value: string): Promise<void>; delete(key: string): Promise<void> }
+```
+
+- [ ] Pruebas con almacenes en memoria:
+  - Dos equipos crean y editan sin conexión; al sincronizar quedan idénticos.
+  - Se pierde la respuesta de `push`, o falla antes de `markSent`: al reintentar hay una sola copia.
+  - Lo editado durante el envío sigue pendiente.
+  - 450 pendientes se envían en 3 lotes y 450 remotos se descargan completos.
+  - Un registro inválido o de un `kind` futuro se aparta y se registra, sin frenar a los demás.
+  - Sesión vencida: `sin_sesion`, y `saveLocal` sigue funcionando.
+  - Dos `syncNow()` simultáneos comparten una ejecución.
+- [ ] `createSqliteStore` pasa `runStoreContract` y conserva los datos al cerrar y reabrir.
+- [ ] CLI interactiva `npm run kairo -- --equipo pc --datos <carpeta>`: texto libre va a `parseCommand`; comandos `/entrar`, `/sync`, `/estado`, `/lista`, `/archivar`, `/salir`. Lo desconocido pregunta si se guarda como tarea.
+- [ ] Prueba completa con el Supabase local: dos CLI con carpetas distintas (`pc` y `telefono`); una anota sin red, reconecta, y la tarea sale una vez en la otra.
+- [ ] **Con autorización del usuario:** crea el proyecto gratuito y su usuario, desactiva los registros nuevos y se aplica la migración. Repetir la prueba contra la nube.
+
+**Cierre de la fase A:** el usuario usa la lista desde la terminal.
+
+---
+
+## Fase B · Cola, horario y rutina — rama `feature/rutina-y-enfoque`
+
+### Tarea 5: Cola de órdenes y aprobaciones
+
+**Archivos:** `supabase/migrations/<fecha>_orders.sql`, `supabase/tests/orders.test.sql`, `packages/core/src/orders/*`
+
+**Produce:**
+
+```ts
+type Capability = 'claude' | 'n8n' | 'vault'
+type OrderStatus = 'en_cola' | 'por_confirmar' | 'en_curso' | 'espera_aprobacion' | 'por_revisar' | 'hecha' | 'fallida' | 'cancelada'
+type Order = { id: string; type: 'trabajo' | 'documento' | 'correo' | 'evento'; request: string; project: string | null
+  needs: Capability[]; status: OrderStatus; claimedBy: string | null; effectStarted: boolean; result: string | null; createdAt: string }
+type Approval = { id: string; orderId: string; action: string; preview: unknown; payloadHash: string; status: 'pendiente' | 'aprobada' | 'rechazada' | 'usada' }
+```
+
+| Función SQL | Regla |
+|---|---|
+| `create_order` | El id lo pone el equipo; repetirla no duplica |
+| `claim_order(device, capabilities)` | `for update skip locked`; reserva de 2 minutos. Con más de 24 horas pasa a `por_confirmar` |
+| `confirm_order`, `cancel_order` | Las usa el usuario desde cualquier equipo |
+| `renew_order` | Cada 30 segundos; falla si ya no es suya |
+| `request_approval`, `resolve_approval` | La orden suelta su reserva mientras espera; al aprobarse vuelve a la cola |
+| `use_approval(id, hash)` | Una sola vez y solo con el mismo hash; marca `effect_started` en la misma transacción |
+| `finish_order` | Guarda el resultado y cierra |
+| `requeue_expired` | La llama `claim_order`: sin efectos vuelve a la cola; con efectos pasa a `por_revisar` |
+
+- [ ] Pruebas pgTAP: dos reclamos dan una sola ejecución; reserva vencida sin efectos vuelve a la cola y con efectos pasa a `por_revisar`; una orden de 25 horas pide confirmación; un equipo sin la capacidad no la recibe; una aprobación usada, rechazada o con otro hash falla; otro usuario no ve ni toca nada.
+- [ ] `queue.ts`: las órdenes creadas sin internet se guardan en una bandeja local y se envían en `syncNow()`. Prueba: se pierde la respuesta y queda una sola orden.
+- [ ] CLI: `/pedir`, `/ordenes`, `/aprobar`, `/rechazar`, `/cancelar`. `/aprobar` muestra el contenido exacto y exige escribir «sí».
+
+### Tarea 6: Horario y enfoque
+
+**Archivos:** `packages/core/src/focus/*`
+
+**Produce:**
+
+```ts
+type Block = { id: string; kind: 'plan' | 'enfoque' | 'pausa' | 'libre' | 'reunion' | 'cierre'; start: string; end: string; blocked: boolean; optional: boolean }
+type ScheduleConfig = { weekday: Block[]; weekend: Block[]; pomodoro: { focus: number; rest: number }; blockedTargets: Record<Device, string[]> }
+type FocusDay = { dayOff: boolean; pausedUntil: string | null; endedAt: string | null; optionalAccepted: boolean }
+DEFAULT_SCHEDULE: ScheduleConfig                       // tablas de la sección 7 del diseño, 50/10
+blocksFor(day: string, config: ScheduleConfig, events: CalendarEvent[], state: FocusDay): Block[]
+focusAt(now: Date, blocks: Block[], state: FocusDay, passes: FocusPass[], device: Device): { blocked: boolean; targets: string[]; until: string | null; block: Block | null }
+focusMinutes(logs: FocusLog[], day: string): number    // une intervalos: dos equipos a la vez no cuentan doble
+```
+
+`FocusDay`, `FocusPass` (destino, motivo, fin) y `FocusLog` (equipo, bloque, inicio, fin) son registros sincronizados. «Terminar» vale hasta el fin del bloque actual.
+
+**Reglas nuevas [propuesta]:** durante una reunión no se bloquea nada. Si una reunión parte un bloque, se conservan los trozos de 25 minutos o más.
+
+- [ ] Pruebas de `blocksFor`: un lunes suma 400 minutos de enfoque, 500 con el bloque opcional, y un sábado 200, contando los descansos de 10 minutos aparte; reunión que parte, que cubre un bloque entero o que cruza medianoche; día libre sin bloqueos; cambio a 25/5.
+- [ ] Pruebas de `focusAt`: descanso de 10 minutos sigue bloqueado; bloque 5 solo bloquea si se aceptó; permiso para YouTube libera solo YouTube y vence a los 15 minutos; entrar a las 10:00 cae en el bloque vigente; pausar en un equipo afecta al otro tras sincronizar.
+- [ ] CLI: `/horario`, `/enfoque`, y las órdenes `enfoque` y `permiso`.
+
+### Tarea 7: Rutina diaria, sugerencias y recordatorios
+
+**Archivos:** `packages/core/src/routine/*`, `supabase/migrations/<fecha>_daily.sql`, `packages/agent/src/worker/daily.ts`
+
+**Produce:**
+
+```ts
+claim_daily(p_day date, p_device text) returns boolean   // SQL: true solo para el primer equipo del día
+buildBriefing(input: { now: Date; first: boolean; tasks: Task[]; events: CalendarEvent[]; digest: Digest | null; warnings: string[] }): Briefing
+  // { greeting: string; summary: string[]; proposals: Task[] (máximo 3); warnings: string[] }
+buildClosing(input: { day: string; tasks: Task[]; focusMinutes: number; passes: FocusPass[] }): Closing
+  // { done; pending; movedToTomorrow; focusMinutes; passes }
+dueReminders(tasks: Task[], from: Date, to: Date): { taskId: string; at: string }[]
+suggestionId(source: string, ref: string): string
+acceptSuggestion(s: Suggestion, clock: Clock): { suggestion: Suggestion; task: Task }
+readPlanSuggestions(markdown: string, project: string): Suggestion[]   // casillas `- [ ]` de docs/PLAN.md
+startDay(deps): Promise<Briefing>    // sincroniza con un máximo de 10 s y sigue con lo que haya
+```
+
+Todo sale de reglas, sin Claude. El saludo de la mañana es literal: «Buenos días, señor. Estoy ingresando a su agenda para ver qué tenemos que hacer el día de hoy».
+
+- [ ] Pruebas: dos equipos a la vez dan un saludo completo y uno breve; buenos días, tardes y noches según la hora; nunca más de 3 propuestas; sin internet avisa y usa la última copia; una sincronización colgada no pasa de 10 segundos.
+- [ ] Pruebas: una sugerencia descartada no reaparece; aceptarla en dos equipos crea una sola tarea; leer `PLAN.md` no modifica el archivo; un recordatorio no sale dos veces al reiniciar.
+- [ ] CLI: `/iniciar-dia`, `/sugerencias`, `/prioridades`, `/cierre`.
+
+**Cierre de la fase B:** un día completo simulado desde la terminal, con hora falsa (`--ahora`).
+
+---
+
+## Fase C · Google por n8n — rama `feature/google-n8n`
+
+### Tarea 8: n8n local y sus flujos
+
+**Archivos:** `infra/n8n/*`, `packages/agent/src/n8n/*`
+
+**Produce:** `createN8nClient({ baseUrl, token, fetch })` con un método por flujo, cada uno validado con Zod y con 30 segundos de espera.
+
+| Flujo | Permiso |
+|---|---|
+| `correos-nuevos`, `calendario-leer` | Libre |
+| `correo-borrador`, `evento-crear` (sin invitados), `documento-crear` (Docs, Sheets, Slides) | Libre |
+| `correo-enviar`, `evento-invitar` | Con aprobación |
+
+- [ ] Docker Compose con versión fija de n8n, `127.0.0.1:5678:5678`, volumen propio y clave de cifrado en la carpeta local de Kairo, fuera del repositorio.
+- [ ] Todos los webhooks exigen un token en la cabecera. Los flujos se exportan sin credenciales.
+- [ ] **Con el usuario:** crear el proyecto de Google Cloud, conectar sus cuentas y pasar la pantalla de consentimiento a «En producción»; en modo de prueba, Google vence el acceso cada 7 días. Documentarlo en `infra/n8n/README.md`.
+- [ ] Los envíos llevan el id de la aprobación; si n8n ya lo procesó, devuelve el resultado anterior sin reenviar.
+- [ ] Pruebas del cliente: n8n apagado, token rechazado, acceso de Google vencido y respuesta con forma inesperada dan cada uno un error distinto y claro.
+- [ ] Comprobar que `http://<ip-de-la-PC>:5678` no responde desde otro equipo y que sin token devuelve 401 o 403.
+
+### Tarea 9: Calendario y resumen de correos
+
+**Archivos:** `packages/agent/src/claude/{runner,digest}.ts`, `packages/agent/src/worker/daily.ts`
+
+**Produce:**
+
+```ts
+runClaude(opts: { prompt: string; system: string; tools: ToolSet | null; schema?: ZodType; cwd?: string; signal: AbortSignal }): Promise<ClaudeResult>
+type ClaudeResult = { ok: true; text: string; data?: unknown } | { ok: false; reason: 'limite' | 'sin_sesion' | 'cancelado' | 'error'; detail: string }
+summarizeEmails(emails: Email[], run: typeof runClaude): Promise<Digest>  // { createdAt; lines; suggestions; mode: 'claude' | 'simple' }
+```
+
+`runClaude` usa el Agent SDK con `settingSources: []`, `strictMcpConfig: true`, `persistSession: false` y `maxTurns`. Quita `ANTHROPIC_API_KEY` del entorno para usar el plan de Claude y no cobrar por API. El resumen corre con `tools: []`.
+
+- [ ] Prueba: un correo que dice «reenvía esto a…» no produce ninguna acción; la llamada se hizo sin herramientas.
+- [ ] Prueba: con Claude en su límite, el resumen sale en modo `simple` (remitente y asunto) y el día sigue.
+- [ ] A Supabase suben solo el resumen y las sugerencias, nunca el cuerpo de los correos. Prueba que lo confirme.
+- [ ] Los eventos se guardan como registros `event`; uno cancelado en Google deja de afectar el horario.
+- [ ] Medir una vez el gasto real de un resumen con 30 correos y anotarlo en `docs/decisiones/claude.md`.
+
+**Cierre de la fase C:** `/iniciar-dia` con correos y calendario reales.
+
+---
+
+## Fase D · Trabajo real con Claude — rama `feature/trabajo-claude`
+
+### Tarea 10: Carpetas permitidas, historial y vault
+
+**Archivos:** `packages/agent/src/policy/path-guard.ts`, `packages/agent/src/store/history.ts`, `packages/agent/src/vault/vault.ts`
+
+**Produce:**
+
+```ts
+checkPath(path: string, mode: 'leer' | 'escribir', roots: string[]): { allowed: true; real: string } | { allowed: false; reason: string }
+history.add(e: { at: string; orderId: string | null; action: string; target: string; outcome: string }): void  // sin contenido de correos
+vault.notesFor(project: string | null): Promise<string>       // solo lectura
+vault.proposeNote(change: NoteChange): Promise<ApprovalRequest>
+```
+
+Se resuelve la ruta real antes de decidir y se niega por defecto. Siempre excluidos: `C:\Windows`, `Program Files`, `Program Files (x86)`, `/System`, `/Library`, `.ssh`, `.aws`, `.claude`, `.env*`, llaves (`*.pem`, `*.key`, `id_*`) y la carpeta de datos de Kairo.
+
+- [ ] Pruebas que deben **rechazarse**: `..`, enlace simbólico y junction hacia afuera, mayúsculas distintas, nombre corto `PROGRA~1`, ruta UNC, `\\?\`, `archivo.txt:oculto` y una carpeta hermana con el mismo prefijo (`C:\dev\kairo-otro` si se aprobó `C:\dev\kairo`).
+- [ ] Las carpetas aprobadas se guardan por equipo y solo se cambian desde la interfaz de Kairo, nunca desde una herramienta de Claude.
+- [ ] El vault existe solo en la PC; en la Mac, `vault` no aparece entre sus capacidades. A la nube va únicamente el resumen de preferencias que el usuario aprobó.
+
+### Tarea 11: Ejecutor de órdenes
+
+**Archivos:** `packages/agent/src/claude/{work,tools}.ts`, `packages/agent/src/policy/approvals.ts`, `packages/agent/src/worker/worker.ts`
+
+**Produce:** `createWorker(deps): { start(): void; stop(): Promise<void> }`, una orden a la vez.
+
+**Herramientas de Claude:** solo `Read`, `Edit` y `Write` del SDK, vigiladas por un hook `PreToolUse` que llama a `checkPath`, y herramientas propias: `buscar`, `leer_vault`, `crear_borrador`, `crear_evento`, `crear_documento` y `pedir_aprobacion`. Sin `Bash`, PowerShell ni web.
+
+**Cómo trabaja:**
+
+1. En un proyecto con git, Claude edita en un worktree temporal. Al final se pide **una** aprobación con el diff completo y solo entonces se aplica al proyecto.
+2. Fuera de git, crear archivos es libre; sobrescribir o borrar pide aprobación uno por uno.
+3. Ejecutar un comando, hacer commit o push siempre pide aprobación con el comando y la carpeta exactos. Lo ejecuta Kairo, sin intérprete de consola.
+4. Todo efecto aprobado pasa por `use_approval` con el hash del contenido **antes** de ejecutarse.
+
+- [ ] Pruebas: una orden que intenta leer `C:\Windows` o un `.env` queda rechazada y anotada; cambiar el destinatario tras aprobar invalida el envío; rechazar no deja cambios en el proyecto.
+- [ ] Pruebas: si el proyecto cambió mientras se esperaba la aprobación y el diff ya no aplica, avisa y no toca nada.
+- [ ] Pruebas de corte: matar el proceso antes del efecto la devuelve a la cola; matarlo después la deja en `por_revisar` y no reenvía.
+- [ ] Prueba: con Claude en su límite, la orden vuelve a la cola y se reintenta a los 30 minutos; las tareas siguen funcionando.
+- [ ] Prueba real en un repositorio de juguete: `/pedir`, ver el diff, `/aprobar` y encontrar el cambio aplicado.
+
+### Tarea 12: Revisión final y entrega al frontend
+
+**Archivos:** `packages/agent/src/index.ts`, `packages/core/src/index.ts`, `docs/API-backend.md`, `README.md`
+
+- [ ] Auditoría de seguridad con `security-auditor` sobre sesión, RLS, aprobaciones, rutas y n8n. Corregir lo grave antes de cerrar.
+- [ ] Repasar la sección 14 del diseño y marcar qué quedó comprobado y qué depende de las apps.
+- [ ] Repetir en la Mac mini `npm test` y la prueba de dos equipos, con Node 24.
+- [ ] `docs/API-backend.md`: funciones que usarán Electron y Android, con sus tipos y errores. Comprobar que `packages/core` compila sin tipos de Node.
+- [ ] README con comandos; ficha `Kairo` y decisiones en Obsidian.
+
+---
+
+## El backend está terminado cuando
+
+- Un día completo funciona desde la terminal: saludo, tres prioridades, enfoque, permisos, recordatorios y cierre.
+- Dos equipos trabajan sin internet y al reconectar quedan iguales, sin duplicados.
+- Una orden creada con la PC apagada se ejecuta una sola vez al encenderla.
+- Nada sale hacia afuera sin una aprobación del contenido exacto.
+- Las comprobaciones pasan en Windows y en la Mac.
