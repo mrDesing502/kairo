@@ -153,7 +153,7 @@ rankTasks(tasks: Task[], device: Device, today: string): Task[]
 nextTask(tasks: Task[], device: Device, today: string): Task | null  // el primero de rankTasks
 ```
 
-- [ ] Pruebas de `parseCommand`: la tabla completa de la tarea 3 de [PLAN.md](PLAN.md), con `now` = 2026-12-27 10:00, más estas:
+- [x] Pruebas de `parseCommand`: la tabla completa de la tarea 3 de [PLAN.md](PLAN.md), con `now` = 2026-12-27 10:00, más estas:
 
 | Texto | Resultado |
 |---|---|
@@ -162,10 +162,10 @@ nextTask(tasks: Task[], device: Device, today: string): Task | null  // el prime
 | Termina el enfoque | enfoque terminar |
 | Hoy es día libre | enfoque dia_libre |
 
-- [ ] Pruebas de `rankTasks`: vencida, vence hoy, `topOn` de hoy, prioridad y luego la más antigua. Ignora `hecha`, `archivada` y las de otro equipo. Sin tareas, `nextTask` devuelve `null`.
-- [ ] Prueba: a las 23:30 en Guatemala, «mañana» es el día siguiente de Guatemala, no el de UTC.
-- [ ] Prueba: un título vacío o de 201 caracteres se rechaza.
-- [ ] Implementar con `chrono-node/es` y ver las pruebas en verde.
+- [x] Pruebas de `rankTasks`: vencida, vence hoy, `topOn` de hoy, prioridad y luego la más antigua. Ignora `hecha`, `archivada` y las de otro equipo. Sin tareas, `nextTask` devuelve `null`.
+- [x] Prueba: a las 23:30 en Guatemala, «mañana» es el día siguiente de Guatemala, no el de UTC.
+- [x] Prueba: un título vacío o de 201 caracteres se rechaza.
+- [x] Implementar con `chrono-node/es` y ver las pruebas en verde.
 
 ### Tarea 3: Buzón en Supabase
 
