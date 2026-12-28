@@ -178,9 +178,9 @@ nextTask(tasks: Task[], device: Device, today: string): Task | null  // el prime
 - `pull_records(p_after bigint, p_limit int default 200)`: filas con `seq > p_after`, en orden.
 - RLS activo: cada usuario lee lo suyo y nadie escribe directo. Funciones de escritura `security definer` con `set search_path = ''`. Permisos explícitos: `revoke all` a `anon` y `public`, y `grant` solo de lo necesario a `authenticated`; los proyectos nuevos de Supabase ya no los dan solos.
 
-- [ ] Pruebas pgTAP en rojo: repetir un envío deja una fila con el mismo `seq`; se conservan dos ediciones de campos distintos; un sello menor no pisa a uno mayor; otro usuario no lee ni modifica; `anon` no puede ejecutar nada; se rechazan 201 registros o un `kind` desconocido.
-- [ ] Implementar. `npx supabase start` y `npx supabase test db`, con Docker Desktop abierto. Esperado: todo en verde.
-- [ ] Añadir `supabase test db` al CI.
+- [x] Pruebas pgTAP en rojo: repetir un envío deja una fila con el mismo `seq`; se conservan dos ediciones de campos distintos; un sello menor no pisa a uno mayor; otro usuario no lee ni modifica; `anon` no puede ejecutar nada; se rechazan 201 registros o un `kind` desconocido.
+- [x] Implementar. `npx supabase start` y `npx supabase test db`, con Docker Desktop abierto. Esperado: todo en verde.
+- [x] Añadir `supabase test db` al CI.
 
 ### Tarea 4: Sincronización, SQLite y CLI
 
