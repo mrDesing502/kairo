@@ -29,6 +29,8 @@ export type CalendarEventFields = {
   endsAt: string
   allDay: boolean
   status: 'confirmado' | 'cancelado'
+  /** Solo en los que llegaron de Google: son los únicos que su lectura puede retirar. */
+  source?: string
 }
 export type CalendarEvent = Rec<CalendarEventFields>
 
@@ -40,6 +42,7 @@ export const calendarEventSchema: z.ZodType<CalendarEvent> = recordSchema(
     endsAt: instantSchema,
     allDay: z.boolean(),
     status: z.enum(['confirmado', 'cancelado']),
+    source: z.string().optional(),
   }),
 )
 

@@ -1,6 +1,7 @@
 export { canonical } from './record/canonical.js'
 export * from './focus/focus.js'
 export * from './focus/log.js'
+export { patchRecord, type Writer } from './focus/patch.js'
 export * from './focus/schedule.js'
 export * from './orders/order.js'
 export * from './orders/queue.js'

@@ -366,11 +366,20 @@ summarizeEmails(emails: Email[], run: typeof runClaude): Promise<Digest>  // { c
 
 `runClaude` usa el Agent SDK con `settingSources: []`, `strictMcpConfig: true`, `persistSession: false` y `maxTurns`. Quita `ANTHROPIC_API_KEY` del entorno para usar el plan de Claude y no cobrar por API. El resumen corre con `tools: []`.
 
-- [ ] Prueba: un correo que dice «reenvía esto a…» no produce ninguna acción; la llamada se hizo sin herramientas.
-- [ ] Prueba: con Claude en su límite, el resumen sale en modo `simple` (remitente y asunto) y el día sigue.
-- [ ] A Supabase suben solo el resumen y las sugerencias, nunca el cuerpo de los correos. Prueba que lo confirme.
-- [ ] Los eventos se guardan como registros `event`; uno cancelado en Google deja de afectar el horario.
-- [ ] Medir una vez el gasto real de un resumen con 30 correos y anotarlo en `docs/decisiones/claude.md`.
+- [x] Prueba: un correo que dice «reenvía esto a…» no produce ninguna acción; la llamada se hizo sin herramientas.
+- [x] Prueba: con Claude en su límite, el resumen sale en modo `simple` (remitente y asunto) y el día sigue.
+- [x] A Supabase suben solo el resumen y las sugerencias, nunca el cuerpo de los correos. Prueba que lo confirme.
+- [x] Los eventos se guardan como registros `event`; uno cancelado en Google deja de afectar el horario.
+- [x] Medir una vez el gasto real de un resumen con 30 correos y anotarlo en `docs/decisiones/claude.md`.
+
+**Decidido al construir:**
+
+- El resumen usa `haiku`. Los correos van como datos JSON y Claude los nombra por número; lo que devuelve se limpia (controles, dirección de texto, enlaces y largo) antes de guardarlo. Si Claude falla, salen remitente y asunto.
+- Los eventos de Google llevan `source: 'google'`: solo esos se retiran cuando faltan en la respuesta.
+- El resumen es un registro por día y equipo (`digest:<día>:<equipo>`); otra lectura con correos nuevos el mismo día lo reemplaza. Los ids de la última lectura se guardan en el equipo para no repetir los del borde.
+- Google se lee a la vez que se sincroniza (10 s como máximo) y Claude tiene 45 s más.
+- Las opciones del SDK y el gasto medido están en [decisiones/claude.md](decisiones/claude.md).
+- Probado con un n8n simulado y correos inventados. **Falta probarlo con Google real**, conectándolo como dice `infra/n8n/README.md`.
 
 **Cierre de la fase C:** `/iniciar-dia` con correos y calendario reales.
 
