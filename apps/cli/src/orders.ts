@@ -11,6 +11,7 @@ import {
   type OrderType,
   type Outbox,
 } from '@kairo/core'
+import { oneLine, quoted, render, visible, wrap } from './show.js'
 
 /** Preguntas que esperan un «sí». */
 export type OrderQuestion = { kind: 'aprobar'; approvalId: string } | { kind: 'reintentar'; orderId: string }
@@ -32,42 +33,6 @@ const MIN_REF = 4
 const FINISHED = ['hecha', 'fallida', 'cancelada']
 
 const short = (id: string) => id.slice(0, 8)
-
-/** Todo lo que no se ve o mueve el texto: controles, formato, espacios raros y rellenos en blanco. */
-const UNSEEN = String.raw`(?![\n ])[\p{C}\p{Z}\p{Default_Ignorable_Code_Point}\u2800]`
-const unseen = new RegExp(UNSEEN, 'gu')
-/** Barras que, sin doblarlas, se leerían como parte de un escape. */
-const ambiguousSlashes = new RegExp(String.raw`\\+(?=u\{|${UNSEEN})`, 'gu')
-
-/** Se escapa en vez de quitarse: lo que se aprueba tiene que verse entero. */
-const visible = (text: string) => text.replace(unseen, (char) => `\\u{${char.codePointAt(0)?.toString(16)}}`)
-
-/** En una sola línea, para que un texto ajeno no finja otras líneas de la lista. */
-function oneLine(text: string, max: number): string {
-  const flat = text.replace(/\s+/g, ' ').trim()
-  return visible(flat.length > max ? `${flat.slice(0, max)}…` : flat)
-}
-
-/**
- * El contenido completo y sin ambigüedad: los textos van entre comillas y los de varias líneas,
- * con «|» delante de cada una, para que ninguno pueda hacerse pasar por otro campo.
- */
-function render(value: unknown, indent: string): string[] {
-  // En los bloques las barras van tal cual, así que se doblan las que imitarían un escape (JSON ya lo hace).
-  if (typeof value === 'string' && value.includes('\n')) {
-    return value.split('\n').map((line) => `${indent}| ${line.replace(ambiguousSlashes, '$&$&')}`)
-  }
-  if (typeof value !== 'object' || value === null) return [`${indent}${JSON.stringify(value)}`]
-  const entries: [string, unknown][] = Array.isArray(value)
-    ? value.map((item) => ['-', item])
-    : Object.entries(value).map(([key, item]) => [`${JSON.stringify(key)}:`, item])
-  if (entries.length === 0) return [`${indent}${Array.isArray(value) ? '[]' : '{}'}`]
-  return entries.flatMap(([label, item]) => {
-    const nested = render(item, `${indent}  `)
-    const inline = typeof item === 'string' ? !item.includes('\n') : typeof item !== 'object' || item === null
-    return inline ? [`${indent}${label} ${nested[0]?.slice(indent.length + 2)}`] : [`${indent}${label}`, ...nested]
-  })
-}
 
 function parseRequest(argument: string): { type: OrderType; project: string | null; request: string } {
   let request = argument
@@ -202,11 +167,11 @@ export function createOrderCommands({ outbox, sha256, now, newId, syncLater, rem
         const order = (await queue.orders()).find((each) => each.id === approval.orderId)
         const text = [
           `Aprobación ${short(approval.id)} · orden ${short(approval.orderId)}`,
-          ...(order ? [`Pedido: ${oneLine(order.request, 200)}`] : []),
+          ...(order ? wrap(`Pedido: ${oneLine(order.request, 200)}`) : []),
           // Entera y sin normalizar: es parte de lo que se firma.
-          `Acción: ${visible(JSON.stringify(approval.action))}`,
+          `Acción: ${visible(quoted(approval.action))}`,
           'Contenido exacto:',
-          visible(render(approval.preview, '  ').join('\n')),
+          ...render(approval.preview, '  '),
           '¿Aprobar? Escribe «sí»; cualquier otra respuesta la deja pendiente.',
         ].join('\n')
         return { text, ask: { kind: 'aprobar', approvalId: approval.id } }

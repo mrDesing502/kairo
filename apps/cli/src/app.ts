@@ -1,4 +1,4 @@
-import type { GoogleDeps, LocalState } from '@kairo/agent'
+import type { GoogleDeps, History, LocalState } from '@kairo/agent'
 import {
   completeTask,
   createTask,
@@ -20,6 +20,7 @@ import {
   type Task,
   type TaskFields,
 } from '@kairo/core'
+import { createAccessCommands, type AccessQuestion, type AccessReply } from './access.js'
 import { describeTask } from './format.js'
 import { createFocusCommands } from './focus.js'
 import { createOrderCommands, type OrderQuestion } from './orders.js'
@@ -49,6 +50,10 @@ export type AppDeps = {
   newId: () => string
   /** Desde dónde se leen las rutas relativas. */
   baseDir?: string
+  /** Lo que Kairo ha hecho en este equipo. */
+  history?: History
+  /** La carpeta de datos en uso: nunca se aprueba ni se lee. */
+  dataFolder?: string
   /** Solo con la hora simulada (`--ahora`): adelanta el reloj. */
   simulation?: { advance(ms: number): void }
 }
@@ -66,6 +71,7 @@ type Question =
   | { kind: 'guardar'; title: string }
   | OrderQuestion
   | RoutineQuestion
+  | AccessQuestion
 
 const HELP = `Escribe lo que necesites, por ejemplo:
   anota pagar la luz mañana
@@ -79,7 +85,10 @@ Rutina: /iniciar-dia · /prioridades · /cierre
   /sugerencias [leer <archivo> [@proyecto] | aceptar <n> | descartar <n>]
 Órdenes para que trabajen tus computadoras:
   /pedir [correo:|documento:|evento:] [@proyecto] <texto>
-  /ordenes · /aprobar · /rechazar · /cancelar <id> · /confirmar <id>`
+  /ordenes · /aprobar · /rechazar · /cancelar <id> · /confirmar <id>
+Permisos de este equipo:
+  /carpetas [agregar <ruta> | quitar <n>] · /vault [usar <ruta> | quitar]
+  /preferencias [usar <archivo> | quitar] · /historial [n]`
 
 const STATE_TEXT: Record<SyncState, string> = {
   al_dia: 'Al día.',
@@ -99,6 +108,7 @@ const printable = (text: string) => text.replace(/[^\P{Cc}\n]/gu, ' ')
 
 export function createApp(deps: AppDeps) {
   const { store, local, clock, cloud, queue, google = null, outbox, sha256, device, now, newId, baseDir = '', simulation } = deps
+  const { history, dataFolder } = deps
   let question: Question | null = null
   let signedIn = false
   let background: Promise<unknown> = Promise.resolve()
@@ -158,6 +168,8 @@ export function createApp(deps: AppDeps) {
       },
     },
   })
+
+  const access = createAccessCommands({ store, local, history, dataFolder, clock, device, now, baseDir, syncLater })
 
   /** Lo que pasa cada 30 segundos: el enfoque real y los recordatorios. */
   async function beat(): Promise<string[]> {
@@ -261,6 +273,11 @@ export function createApp(deps: AppDeps) {
     return { text }
   }
 
+  function accessReply({ text, ask }: AccessReply): Reply {
+    if (ask) question = ask
+    return { text }
+  }
+
   async function command(line: string): Promise<Reply> {
     const [name = '', ...rest] = line.split(/\s+/)
     const argument = rest.join(' ')
@@ -297,6 +314,14 @@ export function createApp(deps: AppDeps) {
       case '/sugerencias':
         // Sin partir por espacios: la ruta puede llevarlos.
         return { text: await routine.suggestions(line.slice(name.length).trim()) }
+      case '/carpetas':
+        return accessReply(await access.folders(line.slice(name.length).trim()))
+      case '/vault':
+        return accessReply(await access.vault(line.slice(name.length).trim()))
+      case '/preferencias':
+        return accessReply(await access.preferences(line.slice(name.length).trim()))
+      case '/historial':
+        return { text: access.history(argument) }
       case '/ahora':
         return { text: await jump(argument) }
       case '/pedir':
@@ -364,6 +389,10 @@ export function createApp(deps: AppDeps) {
         question = pending
         return { text: `Escribe un número del 1 al ${pending.ids.length}.` }
       }
+      case 'carpeta':
+      case 'vault':
+      case 'preferencias':
+        return accessReply(await access.answer(pending, line))
       case 'aprobar':
       case 'reintentar':
         return ordersReply(await orders.answer(pending, line))

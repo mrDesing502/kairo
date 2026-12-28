@@ -12,6 +12,7 @@ import {
 } from '@kairo/core'
 import { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
+import { createHistory, type History } from './history.js'
 
 const VERSION = 1
 
@@ -46,6 +47,8 @@ export interface SqliteStore extends Store {
   local: LocalState
   /** Órdenes por enviar, en el mismo archivo y por tanto ligadas a la misma cuenta. */
   outbox: Outbox
+  /** Lo que Kairo ha hecho en este equipo. */
+  history: History
   /** Liga la carpeta a la primera cuenta que entra; con cualquier otra lanza `AccountMismatchError`. */
   bindAccount(url: string, userId: string): void
   /** Filas que no se pueden leer. */
@@ -81,6 +84,7 @@ export function createSqliteStore(path: string): SqliteStore {
     }
   }
 
+  let history: History
   try {
     db.exec('PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL')
     transaction(() => {
@@ -96,6 +100,7 @@ export function createSqliteStore(path: string): SqliteStore {
     })
     // Tabla añadida sin subir la versión: las carpetas de antes siguen abriendo y ninguna app anterior la toca.
     db.exec('CREATE TABLE IF NOT EXISTS outbox (id TEXT PRIMARY KEY, json TEXT NOT NULL, reason TEXT)')
+    history = createHistory(db)
   } catch (error) {
     db.close()
     throw error
@@ -185,6 +190,7 @@ export function createSqliteStore(path: string): SqliteStore {
   return {
     local,
     outbox,
+    history,
     async list(kind) {
       return records(db.prepare('SELECT json FROM records WHERE kind = ? ORDER BY rowid').all(kind))
     },

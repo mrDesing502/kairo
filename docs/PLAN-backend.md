@@ -402,9 +402,19 @@ vault.proposeNote(change: NoteChange): Promise<ApprovalRequest>
 
 Se resuelve la ruta real antes de decidir y se niega por defecto. Siempre excluidos: `C:\Windows`, `Program Files`, `Program Files (x86)`, `/System`, `/Library`, `.ssh`, `.aws`, `.claude`, `.env*`, llaves (`*.pem`, `*.key`, `id_*`) y la carpeta de datos de Kairo.
 
-- [ ] Pruebas que deben **rechazarse**: `..`, enlace simbólico y junction hacia afuera, mayúsculas distintas, nombre corto `PROGRA~1`, ruta UNC, `\\?\`, `archivo.txt:oculto` y una carpeta hermana con el mismo prefijo (`C:\dev\kairo-otro` si se aprobó `C:\dev\kairo`).
-- [ ] Las carpetas aprobadas se guardan por equipo y solo se cambian desde la interfaz de Kairo, nunca desde una herramienta de Claude.
-- [ ] El vault existe solo en la PC; en la Mac, `vault` no aparece entre sus capacidades. A la nube va únicamente el resumen de preferencias que el usuario aprobó.
+- [x] Pruebas que deben **rechazarse**: `..`, enlace simbólico y junction hacia afuera, mayúsculas distintas, nombre corto `PROGRA~1`, ruta UNC, `\\?\`, `archivo.txt:oculto` y una carpeta hermana con el mismo prefijo (`C:\dev\kairo-otro` si se aprobó `C:\dev\kairo`).
+- [x] Las carpetas aprobadas se guardan por equipo y solo se cambian desde la interfaz de Kairo, nunca desde una herramienta de Claude.
+- [x] El vault existe solo en la PC; en la Mac, `vault` no aparece entre sus capacidades. A la nube va únicamente el resumen de preferencias que el usuario aprobó.
+
+**Decidido al construir:**
+
+- `checkPath` y `checkRoot` reciben opciones: `exclude` (la carpeta de `--datos`) y `readOnly` (el vault). La tarea 11 debe pasar las dos y abrir solo la ruta `real` que devuelven.
+- Además de la lista, se excluyen `ProgramData`, `.gnupg`, `*.pfx`, `*.p12` y `*.ppk`; `.env*` incluye `.env.example`. `.git` no se lee ni se escribe, y tampoco `.git-credentials`, `.npmrc`, `.netrc` ni `_netrc`. Al escribir, nada sobre enlaces físicos.
+- Pertenecer a una carpeta aprobada exige segmentos idénticos entre rutas reales; las exclusiones comparan sin distinguir mayúsculas.
+- Lo que se muestra antes de un «sí» se parte a 76 columnas (`↳`) y las rachas de más de 40 espacios salen como `\u{20}×N`. La línea «Acción» no se parte: solo marca los espacios.
+- Al agregar a una nota, `sha256Anterior` se calcula sobre los bytes, y no se admiten notas de más de 1 MB.
+- Las carpetas aprobadas y la ruta del vault son apuntes del equipo. Las herramientas reciben `createRootsReader`, que solo lista y descarta una carpeta que ahora apunte a otro sitio.
+- `/preferencias usar` rechaza los mismos archivos protegidos y guarda el texto que se mostró.
 
 ### Tarea 11: Ejecutor de órdenes
 
@@ -421,6 +431,8 @@ Se resuelve la ruta real antes de decidir y se niega por defecto. Siempre exclui
 3. Ejecutar un comando, hacer commit o push siempre pide aprobación con el comando y la carpeta exactos. Lo ejecuta Kairo, sin intérprete de consola.
 4. Todo efecto aprobado pasa por `use_approval` con el hash del contenido **antes** de ejecutarse.
 
+- [ ] Una única función arma `roots`, `exclude` y `readOnly` desde los apuntes del equipo, y el hook no llama a `checkPath` directamente. Prueba: con el vault dentro de una carpeta aprobada, `Write` queda negado.
+- [ ] Al aplicar una nota `crear`, se abre con `wx` para no pisar una que apareció durante la espera.
 - [ ] Pruebas: una orden que intenta leer `C:\Windows` o un `.env` queda rechazada y anotada; cambiar el destinatario tras aprobar invalida el envío; rechazar no deja cambios en el proyecto.
 - [ ] Pruebas: si el proyecto cambió mientras se esperaba la aprobación y el diff ya no aplica, avisa y no toca nada.
 - [ ] Pruebas de corte: matar el proceso antes del efecto la devuelve a la cola; matarlo después la deja en `por_revisar` y no reenvía.
