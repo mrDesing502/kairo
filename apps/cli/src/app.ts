@@ -10,11 +10,14 @@ import {
   type AnyRec,
   type Clock,
   type Device,
+  type OrderQueue,
+  type Outbox,
   type Store,
   type SyncState,
   type Task,
   type TaskFields,
 } from '@kairo/core'
+import { createOrderCommands, type OrderQuestion } from './orders.js'
 
 export type Cloud = {
   /** `null` si entró; si no, el motivo para mostrar. */
@@ -27,6 +30,9 @@ export type AppDeps = {
   store: Store & { damaged?(): number }
   clock: Clock
   cloud: Cloud | null
+  queue: OrderQueue | null
+  outbox: Outbox
+  sha256: (text: string) => string
   device: Device
   now: () => Date
   newId: () => string
@@ -43,12 +49,16 @@ type Question =
   | { kind: 'clave'; email: string }
   | { kind: 'cual'; action: Action; ids: string[] }
   | { kind: 'guardar'; title: string }
+  | OrderQuestion
 
 const HELP = `Escribe lo que necesites, por ejemplo:
   anota pagar la luz mañana
   qué sigue · qué tengo para hoy · mis tareas
   ya terminé pagar la luz
-Comandos: /entrar /sync /estado /lista /archivar <texto> /ayuda /salir`
+Comandos: /entrar /sync /estado /lista /archivar <texto> /ayuda /salir
+Órdenes para que trabajen tus computadoras:
+  /pedir [correo:|documento:|evento:] [@proyecto] <texto>
+  /ordenes · /aprobar · /rechazar · /cancelar <id> · /confirmar <id>`
 
 const STATE_TEXT: Record<SyncState, string> = {
   al_dia: 'Al día.',
@@ -72,7 +82,7 @@ function describeTask({ fields }: Task): string {
   return `${fields.title}${due}${who}`
 }
 
-export function createApp({ store, clock, cloud, device, now, newId }: AppDeps) {
+export function createApp({ store, clock, cloud, queue, outbox, sha256, device, now, newId }: AppDeps) {
   let question: Question | null = null
   let signedIn = false
   let background: Promise<unknown> = Promise.resolve()
@@ -93,9 +103,24 @@ export function createApp({ store, clock, cloud, device, now, newId }: AppDeps) 
     if (!cloud || !signedIn) return
     background = (async () => {
       // Si ya había una en curso, puede que este cambio no haya entrado: se repite una vez.
-      if ((await cloud.syncNow()) === 'al_dia' && (await store.pending(1)).length > 0) await cloud.syncNow()
+      if ((await cloud.syncNow()) !== 'al_dia') return
+      if ((await store.pending(1)).length > 0 || (await outbox.pending()).length > 0) await cloud.syncNow()
     })().catch(() => {})
   }
+
+  const orders = createOrderCommands({
+    outbox,
+    sha256,
+    now,
+    newId,
+    syncLater,
+    async remote() {
+      if (!cloud || !queue) return NO_CLOUD
+      if (!signedIn) return 'Necesitas conexión y haber entrado: usa /entrar.'
+      await background
+      return queue
+    },
+  })
 
   async function save(task: Task) {
     await store.saveLocal(asRecord(task))
@@ -158,12 +183,19 @@ export function createApp({ store, clock, cloud, device, now, newId }: AppDeps) 
     const { remote, local } = await store.aside()
     const session = !cloud ? 'solo en este equipo' : signedIn ? STATE_TEXT[cloud.state()] : STATE_TEXT.sin_sesion
     const aside = remote.length + local.length
+    const unsent = (await outbox.pending()).length
     return [
       `Equipo: ${device}`,
       `Sincronización: ${session}`,
       `Pendientes de enviar: ${pending}`,
+      ...(unsent > 0 ? [`Órdenes por enviar: ${unsent}`] : []),
       ...(aside > 0 ? [`Apartados: ${aside} (no se pudieron leer o enviar)`] : []),
     ].join('\n')
+  }
+
+  function ordersReply({ text, ask }: { text: string; ask?: OrderQuestion }): Reply {
+    if (ask) question = ask
+    return { text }
   }
 
   async function command(line: string): Promise<Reply> {
@@ -189,6 +221,19 @@ export function createApp({ store, clock, cloud, device, now, newId }: AppDeps) 
         return { text: await list('todas') }
       case '/archivar':
         return { text: argument ? await choose('archivar', argument) : 'Escribe qué archivar: /archivar <texto>' }
+      case '/pedir':
+        // Sin partir por espacios: el pedido se guarda como se escribió.
+        return ordersReply(await orders.create(line.slice(name.length).trim()))
+      case '/ordenes':
+        return ordersReply(await orders.list())
+      case '/aprobar':
+        return ordersReply(await orders.approve(argument))
+      case '/rechazar':
+        return ordersReply(await orders.reject(argument))
+      case '/cancelar':
+        return ordersReply(await orders.cancel(argument))
+      case '/confirmar':
+        return ordersReply(await orders.confirm(argument))
       default:
         return { text: `No conozco ese comando. Escribe /ayuda.` }
     }
@@ -240,6 +285,9 @@ export function createApp({ store, clock, cloud, device, now, newId }: AppDeps) 
         question = pending
         return { text: `Escribe un número del 1 al ${pending.ids.length}.` }
       }
+      case 'aprobar':
+      case 'reintentar':
+        return ordersReply(await orders.answer(pending, line))
       case 'guardar':
         if (/^(s|si|sí)$/i.test(line)) return { text: await create({ title: pending.title }) }
         return /^(n|no)$/i.test(line) ? { text: 'No lo guardé.' } : null

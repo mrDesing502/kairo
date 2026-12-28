@@ -1,4 +1,4 @@
-import { createClock, createRecord, type AnyRec } from '@kairo/core'
+import { createClock, createOrder, createRecord, type AnyRec } from '@kairo/core'
 import { runStoreContract } from '@kairo/core/store-contract'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -97,5 +97,58 @@ describe('createSqliteStore', () => {
     expect(() => again.bindAccount('https://uno.example', 'usuario-2')).toThrow(AccountMismatchError)
     expect(() => again.bindAccount('https://dos.example', 'usuario-1')).toThrow(/otra cuenta/)
     again.bindAccount('https://uno.example', 'usuario-1')
+  })
+})
+
+const order = (n: number) =>
+  createOrder(
+    { type: 'trabajo', request: `pedido ${n}` },
+    { id: `10000000-0000-4000-8000-00000000000${n}`, createdAt: '2026-12-27T16:00:00.000Z' },
+  )
+
+describe('bandeja de órdenes en SQLite', () => {
+  it('conserva pendientes y apartadas al reabrir', async () => {
+    const path = nextPath()
+    const first = store(path)
+    await first.outbox.add(order(1))
+    await first.outbox.add(order(2))
+    await first.outbox.add({ ...order(1), request: 'otra' })
+    await first.outbox.setAside(order(2).id, 'no vale')
+    closeAll()
+
+    const again = store(path)
+    expect(await again.outbox.pending()).toEqual([order(1)])
+    expect(await again.outbox.aside()).toEqual([{ id: order(2).id, request: 'pedido 2', reason: 'no vale' }])
+    await again.outbox.remove(order(1).id)
+    expect(await again.outbox.pending()).toEqual([])
+  })
+
+  it('abre una base de la versión anterior sin perder nada', async () => {
+    const path = nextPath()
+    const raw = new DatabaseSync(path)
+    raw.exec(`
+      CREATE TABLE records (key TEXT PRIMARY KEY, kind TEXT NOT NULL, json TEXT NOT NULL, state TEXT NOT NULL);
+      CREATE TABLE unread (key TEXT PRIMARY KEY, json TEXT NOT NULL);
+      CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+      PRAGMA user_version = 1;
+    `)
+    raw.prepare('INSERT INTO records VALUES (?, ?, ?, ?)').run('["task","a"]', 'task', JSON.stringify(record('a')), 'pendiente')
+    raw.close()
+    const opened = store(path)
+    await opened.outbox.add(order(1))
+    expect((await opened.list('task')).map((each) => each.id)).toEqual(['a'])
+    expect(await opened.outbox.pending()).toHaveLength(1)
+  })
+
+  it('una fila dañada se muestra como apartada y no frena las demás', async () => {
+    const path = nextPath()
+    const first = store(path)
+    await first.outbox.add(order(1))
+    await first.outbox.add(order(2))
+    const raw = new DatabaseSync(path)
+    raw.prepare('UPDATE outbox SET json = ? WHERE id = ?').run('{mal', order(1).id)
+    raw.close()
+    expect(await first.outbox.pending()).toEqual([order(2)])
+    expect(await first.outbox.aside()).toMatchObject([{ id: order(1).id }])
   })
 })

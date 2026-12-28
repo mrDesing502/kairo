@@ -1,4 +1,15 @@
-import { canonical, KINDS, maxStamp, mergeRecord, recordKey, type AnyRec, type Store } from '@kairo/core'
+import {
+  canonical,
+  KINDS,
+  maxStamp,
+  mergeRecord,
+  newOrderSchema,
+  recordKey,
+  type AnyRec,
+  type AsideOrder,
+  type Outbox,
+  type Store,
+} from '@kairo/core'
 import { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
 
@@ -26,6 +37,8 @@ export class AccountMismatchError extends Error {
 }
 
 export interface SqliteStore extends Store {
+  /** Órdenes por enviar, en el mismo archivo y por tanto ligadas a la misma cuenta. */
+  outbox: Outbox
   /** Liga la carpeta a la primera cuenta que entra; con cualquier otra lanza `AccountMismatchError`. */
   bindAccount(url: string, userId: string): void
   /** Filas que no se pueden leer. */
@@ -74,6 +87,8 @@ export function createSqliteStore(path: string): SqliteStore {
         PRAGMA user_version = ${VERSION};
       `)
     })
+    // Tabla añadida sin subir la versión: las carpetas de antes siguen abriendo y ninguna app anterior la toca.
+    db.exec('CREATE TABLE IF NOT EXISTS outbox (id TEXT PRIMARY KEY, json TEXT NOT NULL, reason TEXT)')
   } catch (error) {
     db.close()
     throw error
@@ -122,7 +137,36 @@ export function createSqliteStore(path: string): SqliteStore {
     })
   }
 
+  const readOrder = (json: unknown) => newOrderSchema.safeParse(parseJson(json))
+
+  const outbox: Outbox = {
+    async add(order) {
+      db.prepare('INSERT INTO outbox (id, json) VALUES (?, ?) ON CONFLICT (id) DO NOTHING').run(order.id, JSON.stringify(order))
+    },
+    async pending() {
+      const rows = db.prepare('SELECT json FROM outbox WHERE reason IS NULL ORDER BY rowid').all()
+      return rows.flatMap((row) => readOrder(row.json).data ?? [])
+    },
+    async remove(id) {
+      db.prepare('DELETE FROM outbox WHERE id = ?').run(id)
+    },
+    async setAside(id, reason) {
+      db.prepare('UPDATE outbox SET reason = ? WHERE id = ?').run(reason, id)
+    },
+    // Incluye las filas dañadas: no se envían, pero tampoco desaparecen sin avisar.
+    async aside() {
+      const rows = db.prepare('SELECT id, json, reason FROM outbox ORDER BY rowid').all()
+      return rows.flatMap((row): AsideOrder[] => {
+        const order = readOrder(row.json).data
+        if (order && row.reason === null) return []
+        const reason = row.reason === null ? 'No se puede leer' : String(row.reason)
+        return [{ id: String(row.id), request: order?.request ?? '(ilegible)', reason }]
+      })
+    },
+  }
+
   return {
+    outbox,
     async list(kind) {
       return records(db.prepare('SELECT json FROM records WHERE kind = ? ORDER BY rowid').all(kind))
     },

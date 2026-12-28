@@ -29,7 +29,7 @@ const PAGE = 200
 const INVALID = new Set(['22023', '22P02', '22P05'])
 const NO_SESSION = new Set(['42501', 'PGRST301'])
 
-function reasonFor(status: number, code: string): RemoteErrorReason {
+export function reasonFor(status: number, code: string): RemoteErrorReason {
   if (status === 540) return 'pausado'
   if (status === 401 || NO_SESSION.has(code)) return 'sin_sesion'
   if (status === 0) return 'sin_conexion'

@@ -1,4 +1,6 @@
 export { canonical } from './record/canonical.js'
+export * from './orders/order.js'
+export * from './orders/queue.js'
 export * from './record/merge.js'
 export * from './record/record.js'
 export * from './record/stamp.js'

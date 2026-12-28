@@ -60,7 +60,10 @@ select isnt_definer('public', 'pull_records', array['bigint', 'integer'], 'pull 
 select is(
   (select proconfig from pg_proc where oid = to_regprocedure('public.push_records(jsonb)')),
   array['search_path=""'], 'push con search_path vacío');
-select functions_are('public', array['push_records', 'pull_records'], 'no hay funciones auxiliares expuestas');
+select functions_are('public', array['push_records', 'pull_records',
+  -- Cola de órdenes (orders.test.sql comprueba sus permisos).
+  'create_order', 'claim_order', 'confirm_order', 'cancel_order', 'renew_order', 'request_approval',
+  'resolve_approval', 'use_approval', 'finish_order', 'requeue_expired'], 'no hay funciones auxiliares expuestas');
 
 -- anon no puede ejecutar nada
 set local role anon;
