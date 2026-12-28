@@ -35,7 +35,7 @@ function localSupabase() {
 /** Un proceso real de la CLI con las órdenes por tubería. */
 function run(apiUrl, lines) {
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [CLI, '--equipo', 'pc', '--datos', data], {
+    const child = spawn(process.execPath, [CLI, '--equipo', 'pc', '--datos', data, '--sin-trabajo'], {
       env: { ...process.env, SUPABASE_URL: apiUrl, SUPABASE_PUBLISHABLE_KEY: key },
       timeout: 60_000,
     })

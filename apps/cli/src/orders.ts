@@ -13,10 +13,12 @@ import {
   type OrderType,
   type Outbox,
 } from '@kairo/core'
-import { oneLine, quoted, render, visible, wrap } from './show.js'
+import { APPLY_ACTION } from '@kairo/agent'
+import { oneLine, quoted, render, renderChanges, renderTotals, visible, wrap } from './show.js'
 
 /** Preguntas que esperan un «sí». */
-export type OrderQuestion = { kind: 'aprobar'; approvalId: string } | { kind: 'reintentar'; orderId: string }
+/** `hash`: la firma de lo que se mostró. */
+export type OrderQuestion = { kind: 'aprobar'; approvalId: string; hash: string } | { kind: 'reintentar'; orderId: string }
 
 export type OrderReply = { text: string; ask?: OrderQuestion }
 
@@ -187,11 +189,13 @@ export function createOrderCommands({ device, outbox, sha256, now, newId, syncLa
           // Entera y sin normalizar: es parte de lo que se firma.
           `Acción: ${visible(quoted(approval.action))}`,
           'Contenido exacto:',
-          ...render(approval.preview, '  '),
+          ...((approval.action === APPLY_ACTION && renderChanges(approval.preview, '  ')) || render(approval.preview, '  ')),
+          // Junto a la pregunta: el comienzo de un diff largo ya no se ve.
+          ...(approval.action === APPLY_ACTION ? renderTotals(approval.preview, '') : []),
           ...(order?.effectStarted ? ['Ojo: esta orden ya tuvo efectos: revisa que no se repitan.'] : []),
           '¿Aprobar? Escribe «sí»; cualquier otra respuesta la deja pendiente.',
         ].join('\n')
-        return { text, ask: { kind: 'aprobar', approvalId: approval.id } }
+        return { text, ask: { kind: 'aprobar', approvalId: approval.id, hash: approval.payloadHash } }
       }),
 
     reject: (ref: string) =>
@@ -226,6 +230,12 @@ export function createOrderCommands({ device, outbox, sha256, now, newId, syncLa
       if (question.kind === 'aprobar') {
         if (!yes) return { text: 'No aprobé nada; sigue pendiente.' }
         return online(async (queue) => {
+          // Se relee: lo que se aprueba tiene que ser lo que se mostró.
+          const current = (await queue.approvals()).find((each) => each.id === question.approvalId)
+          if (!current) return { text: 'No aprobé nada: esa aprobación ya no está pendiente.' }
+          if (current.payloadHash !== question.hash || payloadHash(current.action, current.preview, sha256) !== question.hash) {
+            return { text: 'No aprobé nada: el contenido cambió desde que lo mostré. Míralo otra vez con /aprobar.' }
+          }
           await queue.resolveApproval(question.approvalId, true)
           return { text: 'Aprobada: la orden vuelve a la cola.' }
         })

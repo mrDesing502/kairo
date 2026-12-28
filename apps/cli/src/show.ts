@@ -1,3 +1,5 @@
+import { changesSchema } from '@kairo/agent'
+
 /** Todo lo que no se ve o mueve el texto: controles, formato, espacios raros y rellenos en blanco. */
 const UNSEEN = String.raw`(?![\n ])[\p{C}\p{Z}\p{Default_Ignorable_Code_Point}\u2800]`
 const unseen = new RegExp(UNSEEN, 'gu')
@@ -70,3 +72,105 @@ function layout(value: unknown, indent: string): string[] {
  * con «|» delante de cada una, para que ninguno pueda hacerse pasar por otro campo.
  */
 export const render = (value: unknown, indent: string): string[] => layout(value, indent).flatMap(wrap)
+
+/** Una línea de diff: el tabulador y el retorno final se ven como marcas, sin confundirse con texto igual. */
+const diffLine = (line: string) =>
+  markSpaces(line.replace(ambiguousSlashes, '$&$&'))
+    .replace(/[⇥␍]/g, (char) => `\\u{${char.codePointAt(0)?.toString(16)}}`)
+    .replace(/\r$/, '␍')
+    .replaceAll('\t', '⇥')
+
+/**
+ * Un cambio en un proyecto, en orden fijo (jsonb no guarda el de las claves) y con el diff al final.
+ * `null` si no tiene exactamente esa forma: entonces se muestra con `render`, que no omite nada.
+ */
+export function renderChanges(preview: unknown, indent: string): string[] | null {
+  const parsed = changesSchema.safeParse(preview)
+  if (!parsed.success) return null
+  const { proyecto, carpeta, base, avisos, archivos, resumen, diff } = parsed.data
+  const block = (text: string, line: (value: string) => string) => text.split('\n').map((each) => `  | ${line(each)}`)
+  return [
+    `Proyecto: ${quoted(proyecto)}`,
+    // Sin comillas, como en /carpetas: en Windows saldrían las barras dobladas.
+    `Carpeta: ${visible(carpeta)}`,
+    `Base: ${base}`,
+    ...(avisos.length > 0 ? ['Avisos:', ...avisos.map((each) => `  - ${quoted(each)}`)] : []),
+    `Archivos (${archivos.length}):`,
+    ...archivos.map((each) => `  - ${quoted(each)}`),
+    'Resumen de Claude (lo escribió él; lo que se aplica es el diff):',
+    ...block(resumen, diffLine),
+    'Diff completo:',
+    ...block(diff.replace(/\n$/, ''), diffLine),
+  ].flatMap((line) => wrap(`${indent}${line}`))
+}
+
+type FileTotal = { header: string; before?: string; after?: string; added: number; removed: number; hunks: number }
+
+const HUNK = /^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@/
+
+/** El nombre de una línea `---` o `+++`; git añade un tabulador si lleva espacios. */
+const headerName = (line: string) => {
+  const name = line.slice(4).replace(/\t$/, '')
+  return name === '/dev/null' ? undefined : name.replace(/^("?)[ab]\//, '$1')
+}
+
+function fileName({ header, before, after }: FileTotal): string {
+  if (before && after && before !== after) return `${before} → ${after}`
+  const named = after ?? before
+  if (named) return named
+  // Un archivo vacío no trae `---`: queda la cabecera, con el mismo nombre dos veces.
+  const half = (header.length - 1) / 2
+  const first = header.slice(2, half)
+  return first === header.slice(half + 3) ? first : header
+}
+
+/** Las líneas de cada archivo, contadas en el propio diff según el tamaño que declara cada bloque. */
+function totals(lines: string[]): FileTotal[] {
+  const files: FileTotal[] = []
+  let left = 0
+  let right = 0
+  const open = (header: string) => void files.push({ header, added: 0, removed: 0, hunks: 0 })
+  for (const line of lines) {
+    const file = files.at(-1)
+    if (file && (left > 0 || right > 0)) {
+      if (line.startsWith('+')) {
+        file.added += 1
+        right -= 1
+      } else if (line.startsWith('-')) {
+        file.removed += 1
+        left -= 1
+      } else if (!line.startsWith('\\')) {
+        left -= 1
+        right -= 1
+      }
+      continue
+    }
+    const hunk = HUNK.exec(line)
+    if (line.startsWith('diff --git ')) open(line.slice('diff --git '.length))
+    else if (line.startsWith('--- ')) {
+      // git también aplica parches sin cabecera `diff --git`: no deben quedar sin contar.
+      if (!file || file.hunks > 0) open('')
+      const current = files.at(-1)
+      if (current) current.before = headerName(line)
+    } else if (file && line.startsWith('+++ ')) file.after = headerName(line)
+    else if (file && hunk) {
+      file.hunks += 1
+      left = Number(hunk[1] ?? 1)
+      right = Number(hunk[2] ?? 1)
+    }
+  }
+  return files
+}
+
+/** El resumen que acompaña a la pregunta, sacado del diff y no de lo que la vista previa declara. */
+export function renderTotals(preview: unknown, indent: string): string[] {
+  const parsed = changesSchema.safeParse(preview)
+  if (!parsed.success) return []
+  const lines = parsed.data.diff.replace(/\n$/, '').split('\n')
+  const files = totals(lines)
+  const sum = (pick: (file: FileTotal) => number) => files.reduce((all, file) => all + pick(file), 0)
+  return [
+    `En el diff: ${files.length === 1 ? '1 archivo' : `${files.length} archivos`}, +${sum((f) => f.added)} −${sum((f) => f.removed)}, ${lines.length} líneas`,
+    ...files.map((file) => `  +${file.added} −${file.removed}  ${quoted(fileName(file))}`),
+  ].flatMap((line) => wrap(`${indent}${line}`))
+}

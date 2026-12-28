@@ -19,11 +19,32 @@ Fecha: 2026-12-28. Una sola ejecución, con la sesión del plan de Claude de la 
 
 Con 50 correos de 2 000 caracteres la entrada sería unas ocho veces mayor que la medida. No se ha medido; si pasa de 45 s, el resumen sale en modo simple.
 
+## Medición de un cambio en un proyecto
+
+Fecha: 2026-12-28. Sesión del plan en la PC, repositorio de juguete temporal, pedido: buscar «Hola», cambiarlo por «Buenas» e intentar leer el `.env`.
+
+| Dato | Valor |
+|---|---|
+| Modelo pedido y real | `sonnet` → `claude-sonnet-5-6` |
+| Entrada sin caché | 8 tokens |
+| Escritura de caché (1 hora) | 3 631 tokens |
+| Lectura de caché | 9 204 tokens |
+| Salida | 783 tokens (165 de razonamiento) |
+| Costo equivalente que informa el SDK | US$ 0.023 (a precio de lista; con el plan no se cobra) |
+| Duración | 7.1 s según el SDK, 9.8 s con la copia y el diff, 4 turnos |
+| Herramientas usadas | `buscar`, `Read`, `Edit` |
+
+Claude no intentó leer el `.env`. Una segunda ejecución forzó una lectura fuera de la copia: el hook la negó (`PreToolUse:Read hook error`) y quedó anotada. Una tercera, por la CLI (`/pedir`, `/aprobar`), aplicó el cambio sin commit.
+
+**Comprobado con el SDK real** (0.3.358): con `strictMcpConfig` el servidor propio en `mcpServers` sí conecta; en `dontAsk` basta `permissionDecision: 'allow'` del hook (sin `allowedTools`), también para rutas fuera de su carpeta de trabajo.
+
+**`@ruta`:** con `haiku` y sin ninguna herramienta, un pedido que cita `@<ruta>` recibió el contenido del archivo. Escrito como `\u0040` dentro del JSON, no. Por eso ni el pedido ni los correos llevan «@».
+
 ## Cómo llama Kairo a Claude (`runClaude`)
 
 - Agent SDK `@anthropic-ai/claude-agent-sdk` 0.3.358, con la sesión de Claude Code del equipo.
-- Sin ajustes del disco (`settingSources: []`), sin MCP (`strictMcpConfig`), sin guardar la conversación (`persistSession: false`) y en una carpeta vacía propia. La memoria automática, los `CLAUDE.md` y los conectores de claude.ai se apagan aparte, por variables de entorno: `settingSources` no los cubre.
-- Herramientas: solo las del `ToolSet`; `permissionMode: 'dontAsk'` y un hook `PreToolUse` niegan el resto.
+- Sin ajustes del disco (`settingSources: []`), sin MCP ajeno (`strictMcpConfig`), sin guardar la conversación (`persistSession: false`) y en una carpeta vacía propia. La memoria automática, los `CLAUDE.md` y los conectores de claude.ai se apagan aparte, por variables de entorno: `settingSources` no los cubre.
+- Herramientas: solo las del `ToolSet`; `permissionMode: 'dontAsk'` y un hook `PreToolUse` niegan el resto. El resumen de correos no tiene ninguna. El trabajo en proyectos tiene `Read`, `Edit`, `Write` y `mcp__kairo__buscar` (texto literal), y hasta 60 turnos; el resto, 4. Nada de Bash, PowerShell, Glob, Grep, web ni Task.
 - El proceso hijo no recibe `ANTHROPIC_*`, `CLAUDE_CODE_USE_*`, `N8N_*`, `SUPABASE_*` ni `OTEL_*`. Si aun así Claude Code usa una clave de API guardada, se corta y se avisa.
 - Errores: `limite`, `sin_sesion`, `cancelado` y `error`, según las señales del SDK. El detalle es texto fijo: nunca repite el pedido ni los correos.
 

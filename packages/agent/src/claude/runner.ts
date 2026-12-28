@@ -1,11 +1,27 @@
-import { query, type HookCallback, type Options, type SDKAssistantMessageError, type SDKMessage } from '@anthropic-ai/claude-agent-sdk'
+import { createSdkMcpServer, query, tool, type HookCallback, type Options, type SDKAssistantMessageError, type SDKMessage } from '@anthropic-ai/claude-agent-sdk'
 import { mkdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { z, type ZodType } from 'zod'
 
-/** Las herramientas propias de Claude Code que se permiten. La tarea 11 añadirá las suyas y sus permisos. */
-export type ToolSet = { builtin: readonly string[] }
+/** Una herramienta propia de Kairo; corre en este mismo proceso y Claude la ve como `mcp__kairo__<name>`. */
+export type KairoTool = {
+  name: string
+  description: string
+  input: Record<string, ZodType>
+  run(input: unknown): Promise<string>
+}
+
+/** Con `input`, lo que de verdad recibe la herramienta (la ruta ya comprobada). */
+export type Permission = { allow: true; input: Record<string, unknown> } | { allow: false; reason: string }
+
+export type ToolSet = {
+  /** Las herramientas de Claude Code que se le dan. */
+  builtin: readonly string[]
+  own?: readonly KairoTool[]
+  /** Decide cada uso. Sin ella, solo vale el nombre. */
+  authorize?: (tool: string, input: unknown) => Permission
+}
 
 export type ClaudeResult =
   | { ok: true; text: string; data?: unknown }
@@ -20,6 +36,7 @@ export type ClaudeOptions = {
   cwd?: string
   signal: AbortSignal
   model?: string
+  maxTurns?: number
 }
 
 export type QueryFn = (params: { prompt: string; options: Options }) => AsyncIterable<SDKMessage>
@@ -53,18 +70,37 @@ function emptyFolder(): string {
   return folder
 }
 
-/** Se ejecuta en cada uso de herramienta, antes de cualquier otro permiso. */
-function guard(allowed: Set<string>): HookCallback {
-  return async (input) =>
-    input.hook_event_name !== 'PreToolUse' || allowed.has(input.tool_name)
-      ? {}
-      : {
-          hookSpecificOutput: {
-            hookEventName: 'PreToolUse',
-            permissionDecision: 'deny',
-            permissionDecisionReason: 'Esta herramienta no está permitida en Kairo.',
-          },
-        }
+const deny = (reason: string) => ({
+  hookSpecificOutput: { hookEventName: 'PreToolUse' as const, permissionDecision: 'deny' as const, permissionDecisionReason: reason },
+})
+const NOT_ALLOWED = 'Esta herramienta no está permitida en Kairo.'
+
+/** Se ejecuta en cada uso de herramienta, antes de cualquier otro permiso. Ante la duda, niega. */
+function guard(allowed: Set<string>, authorize: ToolSet['authorize']): HookCallback {
+  return async (input) => {
+    if (input.hook_event_name !== 'PreToolUse') return {}
+    try {
+      // La respuesta estructurada es del propio SDK y no toca nada.
+      if (!authorize || input.tool_name === 'StructuredOutput') return allowed.has(input.tool_name) ? {} : deny(NOT_ALLOWED)
+      const permission = authorize(input.tool_name, input.tool_input)
+      if (!permission.allow) return deny(permission.reason)
+      return {
+        hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'allow', updatedInput: permission.input },
+      }
+    } catch {
+      return deny('No se pudo comprobar el permiso.')
+    }
+  }
+}
+
+function ownServer(own: readonly KairoTool[]) {
+  const tools = own.map(({ name, description, input, run }) =>
+    tool(name, description, input, async (args) => ({ content: [{ type: 'text', text: await run(args) }] }), {
+      // Sin esto podría quedar detrás de una búsqueda de herramientas que no se le da.
+      alwaysLoad: true,
+    }),
+  )
+  return createSdkMcpServer({ name: 'kairo', tools })
 }
 
 async function attempt(opts: ClaudeOptions, ask: QueryFn, abortController: AbortController): Promise<ClaudeResult> {
@@ -80,14 +116,15 @@ async function attempt(opts: ClaudeOptions, ask: QueryFn, abortController: Abort
       model,
       systemPrompt: system,
       tools: builtin,
-      mcpServers: {},
+      // Solo el servidor propio; `strictMcpConfig` deja fuera los del disco.
+      mcpServers: tools?.own ? { kairo: ownServer(tools.own) } : {},
       strictMcpConfig: true,
       settingSources: [],
       persistSession: false,
       // Sin esto podría arrancar en modo automático, que aprueba herramientas solo.
       permissionMode: 'dontAsk',
-      hooks: { PreToolUse: [{ hooks: [guard(allowed)] }] },
-      maxTurns: MAX_TURNS,
+      hooks: { PreToolUse: [{ hooks: [guard(allowed, tools?.authorize)] }] },
+      maxTurns: opts.maxTurns ?? MAX_TURNS,
       cwd: opts.cwd ?? emptyFolder(),
       env: childEnv(),
       abortController,

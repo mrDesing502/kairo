@@ -99,6 +99,29 @@ describe('runClaude', () => {
     expect(inner?.aborted).toBe(true)
   })
 
+  it('con permisos propios: decide cada uso, cambia la entrada y niega ante la duda', async () => {
+    const authorize = vi.fn((tool: string) => {
+      if (tool === 'Read') return { allow: true as const, input: { file_path: 'real' } }
+      if (tool === 'Edit') throw new Error('roto')
+      return { allow: false as const, reason: 'no' }
+    })
+    const buscar = { name: 'buscar', description: 'd', input: { texto: z.string() }, run: async () => 'ok' }
+    const { ask, seen } = fake([init(), result()])
+    await runClaude({ ...base, maxTurns: 60, tools: { builtin: ['Read', 'Edit'], own: [buscar], authorize } }, ask)
+    expect(seen.options).toMatchObject({ tools: ['Read', 'Edit'], strictMcpConfig: true, permissionMode: 'dontAsk', maxTurns: 60 })
+    expect(Object.keys(seen.options?.mcpServers ?? {})).toEqual(['kairo'])
+    expect(seen.options?.allowedTools).toBeUndefined()
+    const hook = seen.options?.hooks?.PreToolUse?.[0]?.hooks[0]
+    const decide = (tool_name: string) =>
+      hook?.({ hook_event_name: 'PreToolUse', tool_name, tool_input: {} } as never, undefined, { signal: base.signal })
+    expect(await decide('Read')).toMatchObject({
+      hookSpecificOutput: { permissionDecision: 'allow', updatedInput: { file_path: 'real' } },
+    })
+    for (const name of ['Edit', 'Bash']) {
+      expect(await decide(name)).toMatchObject({ hookSpecificOutput: { permissionDecision: 'deny' } })
+    }
+  })
+
   it('ya cancelado, no llama a Claude', async () => {
     const ask = vi.fn<QueryFn>()
     expect(await runClaude({ ...base, signal: AbortSignal.abort() }, ask)).toMatchObject({ reason: 'cancelado' })
