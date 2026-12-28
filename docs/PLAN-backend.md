@@ -277,36 +277,46 @@ focusMinutes(logs: FocusLog[], day: string): number    // une intervalos: dos eq
 
 **Decidido al construir:** «pausar» dura 15 minutos. «Terminar» libera el bloque entero (6:30–8:20), no solo su pomodoro, y funciona también durante una pausa o un permiso. `focus:<día>` y `settings:horario` guardan solo los campos cambiados; el resto se completa al leer, para que un equipo sin conexión no pise lo del otro. Una configuración inválida usa el horario por defecto.
 
-**Pendiente:** nadie crea todavía los `FocusLog`; sin ellos, `focusMinutes` da 0. Decidirlo en la tarea 7, antes del cierre del día.
-
 - [x] Pruebas de `blocksFor`: un lunes suma 400 minutos de enfoque, 500 con el bloque opcional, y un sábado 200, contando los descansos de 10 minutos aparte; reunión que parte, que cubre un bloque entero o que cruza medianoche; día libre sin bloqueos; cambio a 25/5.
 - [x] Pruebas de `focusAt`: descanso de 10 minutos sigue bloqueado; bloque 5 solo bloquea si se aceptó; permiso para YouTube libera solo YouTube y vence a los 15 minutos; entrar a las 10:00 cae en el bloque vigente; pausar en un equipo afecta al otro tras sincronizar.
 - [x] CLI: `/horario`, `/enfoque`, y las órdenes `enfoque` y `permiso`.
 
 ### Tarea 7: Rutina diaria, sugerencias y recordatorios
 
-**Archivos:** `packages/core/src/routine/*`, `supabase/migrations/<fecha>_daily.sql`, `packages/agent/src/worker/daily.ts`
+**Archivos:** `packages/core/src/routine/*`, `packages/core/src/focus/log.ts`, `supabase/migrations/20261228120000_daily.sql`, `packages/agent/src/worker/daily.ts`, `apps/cli/src/{routine,time}.ts`
 
 **Produce:**
 
 ```ts
-claim_daily(p_day date, p_device text) returns boolean   // SQL: true solo para el primer equipo del día
-buildBriefing(input: { now: Date; first: boolean; tasks: Task[]; events: CalendarEvent[]; digest: Digest | null; warnings: string[] }): Briefing
+claim_daily(p_day date, p_device text) returns boolean   // SQL: true si el equipo es el dueño del día
+type Digest = { createdAt: string; lines: string[]; suggestions: { title: string; ref: string }[]; mode: 'claude' | 'simple' }
+buildBriefing(input: { now: Date; first: boolean; device: Device; tasks: Task[]; events: CalendarEvent[]; digest: Digest | null; warnings: string[] }): Briefing
   // { greeting: string; summary: string[]; proposals: Task[] (máximo 3); warnings: string[] }
 buildClosing(input: { day: string; tasks: Task[]; focusMinutes: number; passes: FocusPass[] }): Closing
   // { done; pending; movedToTomorrow; focusMinutes; passes }
-dueReminders(tasks: Task[], from: Date, to: Date): { taskId: string; at: string }[]
-suggestionId(source: string, ref: string): string
+dueReminders(tasks: Task[], from: Date, to: Date, device: Device): { taskId: string; at: string }[]
+reminderWindow(checked: string | null, now: Date): { from: Date; to: Date } | null
+trackFocus(input: { since: Date; now: Date; blocks: Block[]; state: FocusDay; passes: FocusPass[]; targets: string[] }): { block: string; start: string; end: string }[]
+suggestionId(source: string, ref: string, sha256: (text: string) => string): string
 acceptSuggestion(s: Suggestion, clock: Clock): { suggestion: Suggestion; task: Task }
-readPlanSuggestions(markdown: string, project: string): Suggestion[]   // casillas `- [ ]` de docs/PLAN.md
-startDay(deps): Promise<Briefing>    // sincroniza con un máximo de 10 s y sigue con lo que haya
+dismissSuggestion(s: Suggestion, clock: Clock): Suggestion
+readPlanSuggestions(markdown: string, project: string, deps: { sha256; clock; createdAt }): Suggestion[]   // casillas `- [ ]` de docs/PLAN.md
+startDay(deps: { store; local; cloud: { sync; claim } | null; device; now }): Promise<Briefing>    // 10 s como máximo para sincronizar y reclamar
 ```
 
 Todo sale de reglas, sin Claude. El saludo de la mañana es literal: «Buenos días, señor. Estoy ingresando a su agenda para ver qué tenemos que hacer el día de hoy».
 
-- [ ] Pruebas: dos equipos a la vez dan un saludo completo y uno breve; buenos días, tardes y noches según la hora; nunca más de 3 propuestas; sin internet avisa y usa la última copia; una sincronización colgada no pasa de 10 segundos.
-- [ ] Pruebas: una sugerencia descartada no reaparece; aceptarla en dos equipos crea una sola tarea; leer `PLAN.md` no modifica el archivo; un recordatorio no sale dos veces al reiniciar.
-- [ ] CLI: `/iniciar-dia`, `/sugerencias`, `/prioridades`, `/cierre`.
+- [x] Pruebas: dos equipos a la vez dan un saludo completo y uno breve; buenos días, tardes y noches según la hora; nunca más de 3 propuestas; sin internet avisa y usa la última copia; una sincronización colgada no pasa de 10 segundos.
+- [x] Pruebas: una sugerencia descartada no reaparece; aceptarla en dos equipos crea una sola tarea; leer `PLAN.md` no modifica el archivo; un recordatorio no sale dos veces al reiniciar.
+- [x] CLI: `/iniciar-dia`, `/sugerencias`, `/prioridades`, `/cierre`.
+
+**Decidido al construir:**
+
+- El enfoque real se registra solo, desde `/iniciar-dia` y mientras Kairo está abierto: cuenta lo que cae en un bloque de enfoque que bloquea. Cualquier permiso, la pausa, «terminar» y el día libre lo descuentan, con el corte exacto. Un hueco de más de 2 minutos entre tics no cuenta. Se sincroniza al cerrar un tramo, no en cada tic.
+- El día iniciado y lo último revisado de los recordatorios son del equipo y no se sincronizan (tabla `meta`, prefijo `local:`, sin migrar la base).
+- Una sugerencia nace sin `status`; si falta, es «nueva». Al aceptarla, lo que viene de ella copia su sello y lo fijo lleva el sello mínimo (`MIN_STAMP`), para que aceptarla tarde no reabra una completada.
+- Pasar a mañana solo cambia `topOn`; nunca `dueOn`.
+- `--ahora <YYYY-MM-DDTHH:mm>` exige `--datos` y solo se conecta a una nube local; `/ahora HH:mm` avanza minuto a minuto.
 
 **Cierre de la fase B:** un día completo simulado desde la terminal, con hora falsa (`--ahora`).
 

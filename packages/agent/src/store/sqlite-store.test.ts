@@ -152,3 +152,20 @@ describe('bandeja de órdenes en SQLite', () => {
     expect(await first.outbox.aside()).toMatchObject([{ id: order(1).id }])
   })
 })
+
+describe('estado local', () => {
+  it('se guarda al reabrir, no se sincroniza y no toca las carpetas de antes', async () => {
+    const path = nextPath()
+    const first = store(path)
+    await first.saveLocal(record('a'))
+    expect(await first.local.get('dia')).toBeNull()
+    await first.local.set('dia', '2026-12-27')
+    await first.local.set('dia', '2026-12-28')
+    closeAll()
+
+    const again = store(path)
+    expect(await again.local.get('dia')).toBe('2026-12-28')
+    expect(await again.local.get('account')).toBeNull()
+    expect((await again.pending(10)).map((r) => r.id)).toEqual(['a'])
+  })
+})

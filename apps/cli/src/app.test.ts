@@ -47,7 +47,7 @@ function setup(cloud: Cloud | null = null, queue: OrderQueue | null = null) {
   const clock = createClock('pc', () => NOW.getTime())
   let ids = 0
   const app = createApp({
-    store, clock, cloud, queue, outbox, sha256, device: 'pc', now: () => NOW, newId: () => uuid((ids += 1)),
+    store, local: { get: async () => null, set: async () => {} }, clock, cloud, queue, outbox, sha256, device: 'pc', now: () => NOW, newId: () => uuid((ids += 1)),
   })
   const say = async (line: string) => (await app.handle(line)).text
   const tasks = async () => (await store.list('task')) as unknown as Task[]

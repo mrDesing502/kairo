@@ -1,3 +1,4 @@
+import type { LocalState } from '@kairo/agent'
 import {
   completeTask,
   createTask,
@@ -6,7 +7,9 @@ import {
   nextTask,
   parseCommand,
   rankTasks,
+  startOfDay,
   taskSchema,
+  wallClock,
   type AnyRec,
   type Clock,
   type Device,
@@ -17,18 +20,23 @@ import {
   type Task,
   type TaskFields,
 } from '@kairo/core'
+import { describeTask } from './format.js'
 import { createFocusCommands } from './focus.js'
 import { createOrderCommands, type OrderQuestion } from './orders.js'
+import { createRoutineCommands, type RoutineQuestion, type RoutineReply } from './routine.js'
 
 export type Cloud = {
   /** `null` si entró; si no, el motivo para mostrar. */
   signIn(email: string, password: string): Promise<string | null>
   syncNow(): Promise<SyncState>
   state(): SyncState
+  /** Si este equipo es el dueño del día, para el saludo completo. */
+  claimDay?(day: string, device: Device): Promise<boolean>
 }
 
 export type AppDeps = {
   store: Store & { damaged?(): number }
+  local: LocalState
   clock: Clock
   cloud: Cloud | null
   queue: OrderQueue | null
@@ -37,6 +45,10 @@ export type AppDeps = {
   device: Device
   now: () => Date
   newId: () => string
+  /** Desde dónde se leen las rutas relativas. */
+  baseDir?: string
+  /** Solo con la hora simulada (`--ahora`): adelanta el reloj. */
+  simulation?: { advance(ms: number): void }
 }
 
 /** `hidden`: la siguiente línea no debe verse al escribirla. */
@@ -51,6 +63,7 @@ type Question =
   | { kind: 'cual'; action: Action; ids: string[] }
   | { kind: 'guardar'; title: string }
   | OrderQuestion
+  | RoutineQuestion
 
 const HELP = `Escribe lo que necesites, por ejemplo:
   anota pagar la luz mañana
@@ -60,6 +73,8 @@ const HELP = `Escribe lo que necesites, por ejemplo:
   dame 5 minutos · necesito YouTube para <motivo>
 Comandos: /entrar /sync /estado /lista /archivar <texto> /ayuda /salir
 Horario: /horario [25/5|50/10] · /enfoque [aceptar]
+Rutina: /iniciar-dia · /prioridades · /cierre
+  /sugerencias [leer <archivo> [@proyecto] | aceptar <n> | descartar <n>]
 Órdenes para que trabajen tus computadoras:
   /pedir [correo:|documento:|evento:] [@proyecto] <texto>
   /ordenes · /aprobar · /rechazar · /cancelar <id> · /confirmar <id>`
@@ -75,23 +90,18 @@ const STATE_TEXT: Record<SyncState, string> = {
 
 const NO_CLOUD = 'Supabase no está configurado (SUPABASE_URL y SUPABASE_PUBLISHABLE_KEY en .env): Kairo trabaja solo en este equipo.'
 
-/** Día en Guatemala, como `YYYY-MM-DD`. */
-const dayFormat = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Guatemala' })
-
 const asRecord = (task: Task) => task as unknown as AnyRec
 
-function describeTask({ fields }: Task): string {
-  const due = fields.dueOn ? ` · ${fields.dueOn}${fields.dueTime ? ` ${fields.dueTime}` : ''}` : ''
-  const who = fields.assignee === 'cualquiera' ? '' : ` · ${fields.assignee}`
-  return `${fields.title}${due}${who}`
-}
+// Un título llegado de otro equipo no debe poder mandar órdenes a la terminal.
+const printable = (text: string) => text.replace(/[^\P{Cc}\n]/gu, ' ')
 
-export function createApp({ store, clock, cloud, queue, outbox, sha256, device, now, newId }: AppDeps) {
+export function createApp(deps: AppDeps) {
+  const { store, local, clock, cloud, queue, outbox, sha256, device, now, newId, baseDir = '', simulation } = deps
   let question: Question | null = null
   let signedIn = false
   let background: Promise<unknown> = Promise.resolve()
 
-  const today = () => dayFormat.format(now())
+  const today = () => wallClock(now()).date
 
   async function loadTasks(): Promise<{ tasks: Task[]; warning: string }> {
     const records = await store.list('task')
@@ -126,7 +136,51 @@ export function createApp({ store, clock, cloud, queue, outbox, sha256, device, 
     },
   })
 
-  const focus = createFocusCommands({ store, clock, device, now, newId, syncLater })
+  const focus = createFocusCommands({ store, local, clock, device, now, newId, syncLater })
+
+  const routine = createRoutineCommands({
+    store,
+    local,
+    clock,
+    device,
+    now,
+    sha256,
+    baseDir,
+    syncLater,
+    cloud: cloud && {
+      sync: async () => (signedIn ? cloud.syncNow() : 'sin_sesion'),
+      claim: async (day) => {
+        if (!cloud.claimDay) throw new Error('Sin reclamo')
+        return cloud.claimDay(day, device)
+      },
+    },
+  })
+
+  /** Lo que pasa cada 30 segundos: el enfoque real y los recordatorios. */
+  async function beat(): Promise<string[]> {
+    await focus.track()
+    // Con la contraseña a medio escribir no se muestra nada: queda para el tic siguiente.
+    return question?.kind === 'clave' ? [] : routine.reminders()
+  }
+
+  /** Adelanta la hora simulada minuto a minuto, con sus tics, para que nada se salte. */
+  async function jump(argument: string): Promise<string> {
+    if (!simulation) return 'Solo en el modo de prueba: abre Kairo con --ahora.'
+    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(argument)) return 'Usa /ahora HH:mm.'
+    const target = startOfDay(today()) + (Number(argument.slice(0, 2)) * 60 + Number(argument.slice(3))) * 60_000
+    if (target <= now().getTime()) return `Solo se avanza: ahora son las ${wallClock(now()).time}.`
+    const messages: string[] = []
+    while (now().getTime() < target) {
+      simulation.advance(Math.min(60_000, target - now().getTime()))
+      messages.push(...(await beat()))
+    }
+    return [...messages, `Hora simulada: ${wallClock(now()).time}.`].join('\n')
+  }
+
+  function routineReply({ text, ask }: RoutineReply): Reply {
+    if (ask) question = ask
+    return { text }
+  }
 
   async function save(task: Task) {
     await store.saveLocal(asRecord(task))
@@ -231,6 +285,17 @@ export function createApp({ store, clock, cloud, queue, outbox, sha256, device, 
         return { text: await focus.schedule(argument) }
       case '/enfoque':
         return { text: await focus.focus(argument) }
+      case '/iniciar-dia':
+        return routineReply(await routine.start())
+      case '/prioridades':
+        return routineReply(await routine.priorities())
+      case '/cierre':
+        return routineReply(await routine.closing())
+      case '/sugerencias':
+        // Sin partir por espacios: la ruta puede llevarlos.
+        return { text: await routine.suggestions(line.slice(name.length).trim()) }
+      case '/ahora':
+        return { text: await jump(argument) }
       case '/pedir':
         // Sin partir por espacios: el pedido se guarda como se escribió.
         return ordersReply(await orders.create(line.slice(name.length).trim()))
@@ -299,6 +364,11 @@ export function createApp({ store, clock, cloud, queue, outbox, sha256, device, 
       case 'aprobar':
       case 'reintentar':
         return ordersReply(await orders.answer(pending, line))
+      case 'empezar':
+      case 'manana': {
+        const text = await routine.answer(pending, line)
+        return text === null ? null : { text }
+      }
       case 'guardar':
         if (/^(s|si|sí)$/i.test(line)) return { text: await create({ title: pending.title }) }
         return /^(n|no)$/i.test(line) ? { text: 'No lo guardé.' } : null
@@ -317,14 +387,38 @@ export function createApp({ store, clock, cloud, queue, outbox, sha256, device, 
     return line.startsWith('/') ? command(line) : { text: await phrase(line) }
   }
 
+  // Órdenes y tics de uno en uno.
+  let queued: Promise<void> = Promise.resolve()
+  let busy = 0
+
+  async function exclusive<T>(work: () => Promise<T>): Promise<T> {
+    const previous = queued
+    let release = () => {}
+    queued = new Promise((resolve) => (release = resolve))
+    busy += 1
+    await previous
+    try {
+      return await work()
+    } finally {
+      busy -= 1
+      release()
+    }
+  }
+
   return {
-    async handle(raw: string): Promise<Reply> {
-      const reply = await respond(raw)
-      // Un título llegado de otro equipo no debe poder mandar órdenes a la terminal.
-      return { ...reply, text: reply.text.replace(/[^\P{Cc}\n]/gu, ' ') }
-    },
-    /** Espera la sincronización que esté en curso. */
+    handle: (raw: string): Promise<Reply> =>
+      exclusive(async () => {
+        // Antes y después: lo que la orden cambie no afecta al enfoque ya pasado.
+        await focus.track()
+        const reply = await respond(raw)
+        await focus.track()
+        return { ...reply, text: printable(reply.text) }
+      }),
+    /** El temporizador: devuelve lo que haya que mostrar. Con algo en curso, no hace nada. */
+    tick: async (): Promise<string> => (busy > 0 ? '' : exclusive(async () => printable((await beat()).join('\n')))),
+    /** Cierra el enfoque abierto y espera la sincronización que esté en curso. */
     async close(): Promise<void> {
+      await exclusive(() => focus.finish())
       await background
     },
   }

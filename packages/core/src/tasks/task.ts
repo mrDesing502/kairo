@@ -52,7 +52,7 @@ export const taskSchema: z.ZodType<Task> = recordEnvelopeSchema.transform((recor
   return { ...record, fields: fields.data }
 })
 
-const defaults: Omit<TaskFields, 'title'> = {
+export const TASK_DEFAULTS: Readonly<Omit<TaskFields, 'title'>> = {
   notes: '',
   project: null,
   priority: 2,
@@ -71,7 +71,7 @@ export function createTask(
   { id, createdAt, clock }: { id: string; createdAt: string; clock: Clock },
 ): Task {
   const given = Object.fromEntries(Object.entries(input).filter(([, value]) => value !== undefined))
-  const fields = taskFieldsSchema.parse({ ...defaults, ...given })
+  const fields = taskFieldsSchema.parse({ ...TASK_DEFAULTS, ...given })
   return taskSchema.parse(createRecord('task', id, fields, clock, instant.parse(createdAt)))
 }
 
