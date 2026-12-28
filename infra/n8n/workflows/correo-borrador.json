@@ -1,0 +1,258 @@
+{
+  "id": "kairoBorrador001",
+  "name": "Kairo · correo-borrador",
+  "active": false,
+  "nodes": [
+    {
+      "id": "webhook",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        300
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "correo-borrador",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "webhookId": "kairo-correo-borrador",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "kairoToken000001",
+          "name": "Token de Kairo"
+        }
+      }
+    },
+    {
+      "id": "preparar",
+      "name": "Preparar",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const b = $input.first().json.body\nconst no = (message, code = 'datos_invalidos') => [{ json: { ok: false, error: { code, message } } }]\nconst obj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v)\nif (!obj(b)) return no('Se esperaba un objeto JSON.')\nconst only = (o, keys) => Object.keys(o).every((k) => keys.includes(k))\nconst line = (v) => typeof v === 'string' && v.trim() !== '' && v.length <= 250 && !/\\p{Cc}/u.test(v)\nconst text = (v, max) => typeof v === 'string' && v.length <= max\nconst instant = (v) => typeof v === 'string' && /^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d(:\\d\\d(\\.\\d+)?)?(Z|[+-]\\d\\d:\\d\\d)$/.test(v) && !Number.isNaN(Date.parse(v))\nconst address = (v) => typeof v === 'string' && v.length <= 254 && /^[^\\s\\p{Cc}@<>()\\[\\]\\\\,;:\"]+@[^\\s\\p{Cc}@<>()\\[\\]\\\\,;:\"]+\\.[^\\s\\p{Cc}@<>()\\[\\]\\\\,;:\"]+$/u.test(v)\nconst addresses = (v, min, max) => Array.isArray(v) && v.length >= min && v.length <= max && v.every(address)\nconst ALLOWED = ['to', 'cc', 'subject', 'text']\nif (!only(b, ALLOWED)) return no('Hay campos que no se admiten.')\nif (!addresses(b.to, 1, 20) || (b.cc !== undefined && !addresses(b.cc, 0, 20))) return no('Destinatarios no válidos.')\nif (!line(b.subject) || !text(b.text, 100000)) return no('Asunto o texto no válido.')\nconst base64 = (v) => Buffer.from(v, 'utf8').toString('base64')\n// Asunto en trozos cortos (RFC 2047) sin partir caracteres.\nconst words = ['']\nfor (const char of b.subject.trim()) {\n  if (Buffer.byteLength(words[words.length - 1] + char, 'utf8') > 42) words.push('')\n  words[words.length - 1] += char\n}\nconst mime = [\n  'To: ' + b.to.join(', '),\n  ...(b.cc?.length ? ['Cc: ' + b.cc.join(', ')] : []),\n  'Subject: ' + words.map((w) => '=?UTF-8?B?' + base64(w) + '?=').join('\\r\\n '),\n  'MIME-Version: 1.0',\n  'Content-Type: text/plain; charset=UTF-8',\n  'Content-Transfer-Encoding: base64',\n  '',\n  base64(b.text).replace(/.{76}/g, '$&\\r\\n'),\n].join('\\r\\n')\nconst raw = Buffer.from(mime, 'utf8').toString('base64url')\nreturn [{ json: { url: 'https://gmail.googleapis.com/gmail/v1/users/me/drafts', body: { message: { raw } } } }]"
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "-v-lido-",
+      "name": "¿Válido?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        440,
+        300
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "c",
+              "leftValue": "={{ $json.error === undefined }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "google",
+      "name": "Google",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        660,
+        200
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $json.url }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleOAuth2Api",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body) }}",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          },
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "timeout": 20000
+        }
+      },
+      "credentials": {
+        "googleOAuth2Api": {
+          "id": "kairoGoogle00001",
+          "name": "Google de Kairo"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "resultado",
+      "name": "Resultado",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        200
+      ],
+      "parameters": {
+        "jsCode": "const fallo = (r) => {\n  const s = r.statusCode\n  if (s >= 200 && s < 300) return null\n  // Solo el mensaje: el resto del error puede repetir lo que se mandó.\n  const message = typeof r.error === 'string' ? r.error : String(r.error?.message ?? '')\n  const vencido = s === 401 || (s === undefined && /needs to be reconnected|without access token|authorization grant|client authentication failed|client is not authorized|client was deleted|not connected|invalid_grant|status code 401/i.test(message))\n  return { vencido, seguro: vencido || [400, 403, 404, 429].includes(s) }\n}\nconst mal = (code, message) => ({ ok: false, error: { code, message } })\nconst deGoogle = (f) => (f.vencido\n  ? mal('google_vencido', 'El acceso a Google venció o no está conectado.')\n  : mal('google_error', 'Google no pudo completar la petición.'))\nconst r = $input.first().json\nconst f = fallo(r)\nif (f) return [{ json: deGoogle(f) }]\nreturn [{ json: { ok: true, data: { id: r.body.id } } }]"
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "error-interno",
+      "name": "Error interno",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        880,
+        460
+      ],
+      "parameters": {
+        "mode": "raw",
+        "jsonOutput": "{\"ok\":false,\"error\":{\"code\":\"error_interno\",\"message\":\"n8n no pudo procesar la petición.\"}}",
+        "options": {}
+      }
+    },
+    {
+      "id": "responder",
+      "name": "Responder",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1100,
+        300
+      ],
+      "parameters": {
+        "respondWith": "firstIncomingItem",
+        "options": {}
+      }
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Preparar",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Preparar": {
+      "main": [
+        [
+          {
+            "node": "¿Válido?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Error interno",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "¿Válido?": {
+      "main": [
+        [
+          {
+            "node": "Google",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Responder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google": {
+      "main": [
+        [
+          {
+            "node": "Resultado",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Resultado": {
+      "main": [
+        [
+          {
+            "node": "Responder",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Error interno",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Error interno": {
+      "main": [
+        [
+          {
+            "node": "Responder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataErrorExecution": "none",
+    "saveDataSuccessExecution": "none",
+    "saveExecutionProgress": false,
+    "saveManualExecutions": false
+  }
+}

@@ -1,5 +1,7 @@
 export * from './config/env.js'
 export * from './config/paths.js'
 export * from './config/secrets.js'
+export * from './n8n/client.js'
+export type { Email, GoogleEvent } from './n8n/schemas.js'
 export * from './store/sqlite-store.js'
 export * from './worker/daily.js'

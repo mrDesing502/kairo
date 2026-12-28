@@ -1,0 +1,399 @@
+{
+  "id": "kairoCorreosNv01",
+  "name": "Kairo · correos-nuevos",
+  "active": false,
+  "nodes": [
+    {
+      "id": "webhook",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        300
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "correos-nuevos",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "webhookId": "kairo-correos-nuevos",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "kairoToken000001",
+          "name": "Token de Kairo"
+        }
+      }
+    },
+    {
+      "id": "preparar",
+      "name": "Preparar",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const b = $input.first().json.body\nconst no = (message, code = 'datos_invalidos') => [{ json: { ok: false, error: { code, message } } }]\nconst obj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v)\nif (!obj(b)) return no('Se esperaba un objeto JSON.')\nconst only = (o, keys) => Object.keys(o).every((k) => keys.includes(k))\nconst line = (v) => typeof v === 'string' && v.trim() !== '' && v.length <= 250 && !/\\p{Cc}/u.test(v)\nconst text = (v, max) => typeof v === 'string' && v.length <= max\nconst instant = (v) => typeof v === 'string' && /^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d(:\\d\\d(\\.\\d+)?)?(Z|[+-]\\d\\d:\\d\\d)$/.test(v) && !Number.isNaN(Date.parse(v))\nconst max = b.max ?? 20\nif (!only(b, ['since', 'max']) || !instant(b.since) || !Number.isInteger(max) || max < 1 || max > 50) return no('Pide «since» (fecha) y «max» de 1 a 50.')\n// La búsqueda solo lleva un número calculado aquí.\nconst q = 'in:inbox after:' + Math.floor(Date.parse(b.since) / 1000)\nreturn [{ json: { url: 'https://gmail.googleapis.com/gmail/v1/users/me/messages?maxResults=' + max + '&q=' + encodeURIComponent(q) } }]"
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "-v-lido-",
+      "name": "¿Válido?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        440,
+        300
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "c",
+              "leftValue": "={{ $json.error === undefined }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "buscar",
+      "name": "Buscar",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        660,
+        200
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $json.url }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleOAuth2Api",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          },
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "timeout": 20000
+        }
+      },
+      "credentials": {
+        "googleOAuth2Api": {
+          "id": "kairoGoogle00001",
+          "name": "Google de Kairo"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1000
+    },
+    {
+      "id": "lista",
+      "name": "Lista",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        200
+      ],
+      "parameters": {
+        "jsCode": "const fallo = (r) => {\n  const s = r.statusCode\n  if (s >= 200 && s < 300) return null\n  // Solo el mensaje: el resto del error puede repetir lo que se mandó.\n  const message = typeof r.error === 'string' ? r.error : String(r.error?.message ?? '')\n  const vencido = s === 401 || (s === undefined && /needs to be reconnected|without access token|authorization grant|client authentication failed|client is not authorized|client was deleted|not connected|invalid_grant|status code 401/i.test(message))\n  return { vencido, seguro: vencido || [400, 403, 404, 429].includes(s) }\n}\nconst mal = (code, message) => ({ ok: false, error: { code, message } })\nconst deGoogle = (f) => (f.vencido\n  ? mal('google_vencido', 'El acceso a Google venció o no está conectado.')\n  : mal('google_error', 'Google no pudo completar la petición.'))\nconst r = $input.first().json\nconst f = fallo(r)\nif (f) return [{ json: deGoogle(f) }]\nconst found = r.body.messages ?? []\nif (!found.length) return [{ json: { ok: true, data: [] } }]\nreturn found.map((m) => ({ json: { url: 'https://gmail.googleapis.com/gmail/v1/users/me/messages/' + encodeURIComponent(m.id) + '?format=full' } }))"
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "-hay-correos-",
+      "name": "¿Hay correos?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1100,
+        200
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "c",
+              "leftValue": "={{ $json.url !== undefined }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "leer",
+      "name": "Leer",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1320,
+        100
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $json.url }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleOAuth2Api",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          },
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "timeout": 20000,
+          "batching": {
+            "batch": {
+              "batchSize": 10,
+              "batchInterval": 200
+            }
+          }
+        }
+      },
+      "credentials": {
+        "googleOAuth2Api": {
+          "id": "kairoGoogle00001",
+          "name": "Google de Kairo"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1000
+    },
+    {
+      "id": "resultado",
+      "name": "Resultado",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1540,
+        100
+      ],
+      "parameters": {
+        "jsCode": "const fallo = (r) => {\n  const s = r.statusCode\n  if (s >= 200 && s < 300) return null\n  // Solo el mensaje: el resto del error puede repetir lo que se mandó.\n  const message = typeof r.error === 'string' ? r.error : String(r.error?.message ?? '')\n  const vencido = s === 401 || (s === undefined && /needs to be reconnected|without access token|authorization grant|client authentication failed|client is not authorized|client was deleted|not connected|invalid_grant|status code 401/i.test(message))\n  return { vencido, seguro: vencido || [400, 403, 404, 429].includes(s) }\n}\nconst mal = (code, message) => ({ ok: false, error: { code, message } })\nconst deGoogle = (f) => (f.vencido\n  ? mal('google_vencido', 'El acceso a Google venció o no está conectado.')\n  : mal('google_error', 'Google no pudo completar la petición.'))\nconst all = $input.all().map((i) => i.json)\nconst f = all.map(fallo).find(Boolean)\nif (f) return [{ json: deGoogle(f) }]\n\nconst header = (part, name) => (part.headers ?? []).find((h) => h.name.toLowerCase() === name)?.value ?? ''\nconst decode = (part) => {\n  // Todo con tope y patrones lineales: el correo lo escribe otra persona.\n  const bytes = Buffer.from(part.body.data.slice(0, 400000), 'base64url')\n  const utf8 = bytes.toString('utf8')\n  return utf8.includes('�') && /iso-8859-1|windows-1252/i.test(header(part, 'content-type')) ? bytes.toString('latin1') : utf8\n}\n// Los adjuntos (con nombre) no se leen.\nconst find = (part, mime) => {\n  if (!part || part.filename) return null\n  if (part.mimeType === mime && part.body?.data) return decode(part)\n  for (const child of part.parts ?? []) {\n    const found = find(child, mime)\n    if (found !== null) return found\n  }\n  return null\n}\nconst strip = (html) => html\n  .replace(/<(style|script|head)\\b[\\s\\S]*?(?:<\\/\\1>|$)/gi, ' ')\n  .replace(/<br\\s*\\/?>|<\\/(p|div|tr|li|h\\d)>/gi, '\\n')\n  .replace(/<[^<>]*>/g, ' ')\n  .replace(/&nbsp;/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '\"').replace(/&#39;/g, \"'\").replace(/&amp;/g, '&')\nconst data = all.map(({ body: m }) => {\n  const plain = find(m.payload, 'text/plain') ?? strip(find(m.payload, 'text/html') ?? '')\n  return {\n    id: m.id,\n    from: header(m.payload, 'from'),\n    subject: header(m.payload, 'subject'),\n    date: new Date(Number(m.internalDate)).toISOString(),\n    text: plain.slice(0, 20000).replace(/[ \\t]+/g, ' ').replace(/\\s+/g, (s) => (s.includes('\\n') ? '\\n' : s)).trim().slice(0, 2000),\n  }\n})\nreturn [{ json: { ok: true, data } }]"
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "error-interno",
+      "name": "Error interno",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1540,
+        460
+      ],
+      "parameters": {
+        "mode": "raw",
+        "jsonOutput": "{\"ok\":false,\"error\":{\"code\":\"error_interno\",\"message\":\"n8n no pudo procesar la petición.\"}}",
+        "options": {}
+      }
+    },
+    {
+      "id": "responder",
+      "name": "Responder",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1760,
+        300
+      ],
+      "parameters": {
+        "respondWith": "firstIncomingItem",
+        "options": {}
+      }
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Preparar",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Preparar": {
+      "main": [
+        [
+          {
+            "node": "¿Válido?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Error interno",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "¿Válido?": {
+      "main": [
+        [
+          {
+            "node": "Buscar",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Responder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Buscar": {
+      "main": [
+        [
+          {
+            "node": "Lista",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Lista": {
+      "main": [
+        [
+          {
+            "node": "¿Hay correos?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Error interno",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "¿Hay correos?": {
+      "main": [
+        [
+          {
+            "node": "Leer",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Responder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Leer": {
+      "main": [
+        [
+          {
+            "node": "Resultado",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Resultado": {
+      "main": [
+        [
+          {
+            "node": "Responder",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Error interno",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Error interno": {
+      "main": [
+        [
+          {
+            "node": "Responder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataErrorExecution": "none",
+    "saveDataSuccessExecution": "none",
+    "saveExecutionProgress": false,
+    "saveManualExecutions": false
+  }
+}

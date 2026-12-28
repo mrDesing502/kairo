@@ -1,0 +1,393 @@
+{
+  "id": "kairoDocumento01",
+  "name": "Kairo · documento-crear",
+  "active": false,
+  "nodes": [
+    {
+      "id": "webhook",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        300
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "documento-crear",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "webhookId": "kairo-documento-crear",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "kairoToken000001",
+          "name": "Token de Kairo"
+        }
+      }
+    },
+    {
+      "id": "preparar",
+      "name": "Preparar",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const b = $input.first().json.body\nconst no = (message, code = 'datos_invalidos') => [{ json: { ok: false, error: { code, message } } }]\nconst obj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v)\nif (!obj(b)) return no('Se esperaba un objeto JSON.')\nconst only = (o, keys) => Object.keys(o).every((k) => keys.includes(k))\nconst line = (v) => typeof v === 'string' && v.trim() !== '' && v.length <= 250 && !/\\p{Cc}/u.test(v)\nconst text = (v, max) => typeof v === 'string' && v.length <= max\nconst instant = (v) => typeof v === 'string' && /^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d(:\\d\\d(\\.\\d+)?)?(Z|[+-]\\d\\d:\\d\\d)$/.test(v) && !Number.isNaN(Date.parse(v))\nconst extra = { documento: 'text', hoja: 'rows', presentacion: 'slides' }[b.type]\nif (!extra || !only(b, ['type', 'title', extra]) || !line(b.title)) return no('Tipo o título no válido.')\nconst title = b.title.trim()\nlet url, body\nlet fill = []\nif (b.type === 'documento') {\n  if (b.text !== undefined && !text(b.text, 100000)) return no('Texto no válido.')\n  url = 'https://docs.googleapis.com/v1/documents'\n  body = { title }\n  if (b.text) fill = [{ insertText: { location: { index: 1 }, text: b.text } }]\n} else if (b.type === 'hoja') {\n  const cell = (v) => (typeof v === 'number' && Number.isFinite(v)) || text(v, 50000)\n  const rows = b.rows ?? []\n  if (!Array.isArray(rows) || rows.length > 1000 || !rows.every((r) => Array.isArray(r) && r.length <= 50 && r.every(cell))) return no('Filas no válidas.')\n  url = 'https://sheets.googleapis.com/v4/spreadsheets'\n  // Siempre como valor: un texto que empiece con «=» no se vuelve fórmula.\n  const value = (v) => ({ userEnteredValue: typeof v === 'number' ? { numberValue: v } : { stringValue: v } })\n  body = { properties: { title }, sheets: [{ data: [{ rowData: rows.map((r) => ({ values: r.map(value) })) }] }] }\n} else {\n  const slides = b.slides ?? []\n  if (!Array.isArray(slides) || slides.length > 50 || !slides.every((s) => obj(s) && only(s, ['title', 'text']) && line(s.title) && text(s.text, 5000))) return no('Diapositivas no válidas.')\n  url = 'https://slides.googleapis.com/v1/presentations'\n  body = { title }\n  fill = slides.flatMap((s, i) => [\n    { createSlide: {\n      objectId: 'kairo_slide_' + i,\n      slideLayoutReference: { predefinedLayout: 'TITLE_AND_BODY' },\n      placeholderIdMappings: [\n        { layoutPlaceholder: { type: 'TITLE', index: 0 }, objectId: 'kairo_title_' + i },\n        { layoutPlaceholder: { type: 'BODY', index: 0 }, objectId: 'kairo_body_' + i },\n      ],\n    } },\n    { insertText: { objectId: 'kairo_title_' + i, text: s.title } },\n    ...(s.text ? [{ insertText: { objectId: 'kairo_body_' + i, text: s.text } }] : []),\n  ])\n}\nreturn [{ json: { type: b.type, url, body, fill } }]"
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "-v-lido-",
+      "name": "¿Válido?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        440,
+        300
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "c",
+              "leftValue": "={{ $json.error === undefined }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "crear",
+      "name": "Crear",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        660,
+        200
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $json.url }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleOAuth2Api",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body) }}",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          },
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "timeout": 20000
+        }
+      },
+      "credentials": {
+        "googleOAuth2Api": {
+          "id": "kairoGoogle00001",
+          "name": "Google de Kairo"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "creado",
+      "name": "Creado",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        200
+      ],
+      "parameters": {
+        "jsCode": "const fallo = (r) => {\n  const s = r.statusCode\n  if (s >= 200 && s < 300) return null\n  // Solo el mensaje: el resto del error puede repetir lo que se mandó.\n  const message = typeof r.error === 'string' ? r.error : String(r.error?.message ?? '')\n  const vencido = s === 401 || (s === undefined && /needs to be reconnected|without access token|authorization grant|client authentication failed|client is not authorized|client was deleted|not connected|invalid_grant|status code 401/i.test(message))\n  return { vencido, seguro: vencido || [400, 403, 404, 429].includes(s) }\n}\nconst mal = (code, message) => ({ ok: false, error: { code, message } })\nconst deGoogle = (f) => (f.vencido\n  ? mal('google_vencido', 'El acceso a Google venció o no está conectado.')\n  : mal('google_error', 'Google no pudo completar la petición.'))\nconst r = $input.first().json\nconst f = fallo(r)\nif (f) return [{ json: deGoogle(f) }]\nconst { type, fill } = $('Preparar').first().json\nconst id = r.body.documentId ?? r.body.spreadsheetId ?? r.body.presentationId\nconst page = { documento: 'document', hoja: 'spreadsheets', presentacion: 'presentation' }[type]\nconst data = { id, type, url: 'https://docs.google.com/' + page + '/d/' + id + '/edit' }\nconst base = { documento: 'https://docs.googleapis.com/v1/documents/', presentacion: 'https://slides.googleapis.com/v1/presentations/' }[type]\nif (!fill.length) return [{ json: { ok: true, data } }]\nreturn [{ json: { data, url: base + encodeURIComponent(id) + ':batchUpdate', body: { requests: fill } } }]"
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "-falta-el-contenido-",
+      "name": "¿Falta el contenido?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1100,
+        200
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "c",
+              "leftValue": "={{ $json.url !== undefined }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "rellenar",
+      "name": "Rellenar",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1320,
+        100
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $json.url }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleOAuth2Api",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body) }}",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          },
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "timeout": 20000
+        }
+      },
+      "credentials": {
+        "googleOAuth2Api": {
+          "id": "kairoGoogle00001",
+          "name": "Google de Kairo"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "resultado",
+      "name": "Resultado",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1540,
+        100
+      ],
+      "parameters": {
+        "jsCode": "const fallo = (r) => {\n  const s = r.statusCode\n  if (s >= 200 && s < 300) return null\n  // Solo el mensaje: el resto del error puede repetir lo que se mandó.\n  const message = typeof r.error === 'string' ? r.error : String(r.error?.message ?? '')\n  const vencido = s === 401 || (s === undefined && /needs to be reconnected|without access token|authorization grant|client authentication failed|client is not authorized|client was deleted|not connected|invalid_grant|status code 401/i.test(message))\n  return { vencido, seguro: vencido || [400, 403, 404, 429].includes(s) }\n}\nconst mal = (code, message) => ({ ok: false, error: { code, message } })\nconst deGoogle = (f) => (f.vencido\n  ? mal('google_vencido', 'El acceso a Google venció o no está conectado.')\n  : mal('google_error', 'Google no pudo completar la petición.'))\nconst r = $input.first().json\nconst f = fallo(r)\nif (f) return [{ json: deGoogle(f) }]\nreturn [{ json: { ok: true, data: $('Creado').first().json.data } }]"
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "error-interno",
+      "name": "Error interno",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1540,
+        460
+      ],
+      "parameters": {
+        "mode": "raw",
+        "jsonOutput": "{\"ok\":false,\"error\":{\"code\":\"error_interno\",\"message\":\"n8n no pudo procesar la petición.\"}}",
+        "options": {}
+      }
+    },
+    {
+      "id": "responder",
+      "name": "Responder",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1760,
+        300
+      ],
+      "parameters": {
+        "respondWith": "firstIncomingItem",
+        "options": {}
+      }
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Preparar",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Preparar": {
+      "main": [
+        [
+          {
+            "node": "¿Válido?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Error interno",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "¿Válido?": {
+      "main": [
+        [
+          {
+            "node": "Crear",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Responder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Crear": {
+      "main": [
+        [
+          {
+            "node": "Creado",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Creado": {
+      "main": [
+        [
+          {
+            "node": "¿Falta el contenido?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Error interno",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "¿Falta el contenido?": {
+      "main": [
+        [
+          {
+            "node": "Rellenar",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Responder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Rellenar": {
+      "main": [
+        [
+          {
+            "node": "Resultado",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Resultado": {
+      "main": [
+        [
+          {
+            "node": "Responder",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Error interno",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Error interno": {
+      "main": [
+        [
+          {
+            "node": "Responder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataErrorExecution": "none",
+    "saveDataSuccessExecution": "none",
+    "saveExecutionProgress": false,
+    "saveManualExecutions": false
+  }
+}
