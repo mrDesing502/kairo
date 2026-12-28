@@ -207,7 +207,7 @@ createSqliteStore(path: string): Store
 interface SecretStore { get(key: string): Promise<string | null>; set(key: string, value: string): Promise<void>; delete(key: string): Promise<void> }
 ```
 
-- [ ] Pruebas con almacenes en memoria:
+- [x] Pruebas con almacenes en memoria:
   - Dos equipos crean y editan sin conexión; al sincronizar quedan idénticos.
   - Se pierde la respuesta de `push`, o falla antes de `markSent`: al reintentar hay una sola copia.
   - Lo editado durante el envío sigue pendiente.
@@ -215,9 +215,9 @@ interface SecretStore { get(key: string): Promise<string | null>; set(key: strin
   - Un registro inválido o de un `kind` futuro se aparta y se registra, sin frenar a los demás.
   - Sesión vencida: `sin_sesion`, y `saveLocal` sigue funcionando.
   - Dos `syncNow()` simultáneos comparten una ejecución.
-- [ ] `createSqliteStore` pasa `runStoreContract` y conserva los datos al cerrar y reabrir.
-- [ ] CLI interactiva `npm run kairo -- --equipo pc --datos <carpeta>`: texto libre va a `parseCommand`; comandos `/entrar`, `/sync`, `/estado`, `/lista`, `/archivar`, `/salir`. Lo desconocido pregunta si se guarda como tarea.
-- [ ] Prueba completa con el Supabase local: dos CLI con carpetas distintas (`pc` y `telefono`); una anota sin red, reconecta, y la tarea sale una vez en la otra.
+- [x] `createSqliteStore` pasa `runStoreContract` y conserva los datos al cerrar y reabrir.
+- [x] CLI interactiva `npm run kairo -- --equipo pc --datos <carpeta>`: texto libre va a `parseCommand`; comandos `/entrar`, `/sync`, `/estado`, `/lista`, `/archivar`, `/salir`. Lo desconocido pregunta si se guarda como tarea.
+- [x] Prueba completa con el Supabase local: dos CLI con carpetas distintas (`pc` y `telefono`); una anota sin red, reconecta, y la tarea sale una vez en la otra.
 - [ ] **Con autorización del usuario:** crea el proyecto gratuito y su usuario, desactiva los registros nuevos y se aplica la migración. Repetir la prueba contra la nube.
 
 **Cierre de la fase A:** el usuario usa la lista desde la terminal.

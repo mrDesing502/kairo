@@ -39,6 +39,7 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      # Solo Postgres: las pruebas no necesitan la API ni el resto de servicios.
-      - run: npx supabase db start
+      # La prueba completa necesita además la API y el inicio de sesión.
+      - run: npx supabase start
       - run: npm run test:db
+      - run: npm run test:e2e
