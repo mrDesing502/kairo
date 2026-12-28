@@ -56,10 +56,13 @@ function addDays(date: string, days: number): string {
 }
 
 /** Fecha y hora del reloj de Guatemala, sin depender de la zona de la máquina. */
-function wallClock(now: Date): { date: string; time: string } {
+export function wallClock(now: Date): { date: string; time: string } {
   const iso = new Date(now.getTime() + OFFSET_MINUTES * 60_000).toISOString()
   return { date: iso.slice(0, 10), time: iso.slice(11, 16) }
 }
+
+/** Instante (ms) en que empieza el día en Guatemala. */
+export const startOfDay = (day: string): number => Date.parse(`${day}T00:00:00Z`) - OFFSET_MINUTES * 60_000
 
 /** Día de la semana o del mes, siempre hacia adelante. `null` si no existe (30 de febrero). */
 function calendarDay(phrase: string, now: Date): string | null {

@@ -157,12 +157,6 @@ describe('CLI · tareas', () => {
     expect(await say('x'.repeat(600))).toContain('largo')
   })
 
-  it('enfoque y permiso aún no están', async () => {
-    const { say } = setup()
-    expect(await say('termina el enfoque')).toContain('todavía')
-    expect(await say('dame 5 minutos')).toContain('todavía')
-  })
-
   it('ayuda, comando desconocido, línea vacía y salir', async () => {
     const { app, say } = setup()
     expect(await say('/ayuda')).toContain('/entrar')
