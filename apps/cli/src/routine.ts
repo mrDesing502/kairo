@@ -1,4 +1,4 @@
-import { DAY_STARTED, startDay, type LocalState, type StartDayCloud } from '@kairo/agent'
+import { DAY_STARTED, startDay, type GoogleDeps, type LocalState, type StartDayCloud } from '@kairo/agent'
 import {
   acceptSuggestion,
   addDays,
@@ -44,6 +44,8 @@ type Deps = {
   sha256: (text: string) => string
   /** `null` si Kairo trabaja solo en este equipo. */
   cloud: StartDayCloud | null
+  /** `null` sin n8n. */
+  google: Pick<GoogleDeps, 'n8n' | 'run'> | null
   /** Desde dónde se leen las rutas relativas. */
   baseDir: string
   syncLater: () => void
@@ -100,7 +102,7 @@ function readPlan(path: string): { markdown: string; folder: string } | null {
   }
 }
 
-export function createRoutineCommands({ store, local, clock, device, now, sha256, cloud, baseDir, syncLater }: Deps) {
+export function createRoutineCommands({ store, local, clock, device, now, sha256, cloud, google, baseDir, syncLater }: Deps) {
   /** Los ids de la última lista de sugerencias mostrada: a ellos se refieren los números. */
   let shown: string[] = []
 
@@ -170,7 +172,8 @@ export function createRoutineCommands({ store, local, clock, device, now, sha256
 
   return {
     async start(): Promise<RoutineReply> {
-      const briefing = await startDay({ store, local, cloud, device, now })
+      const briefing = await startDay({ store, local, cloud, device, now, google: google && { ...google, clock, sha256 } })
+      if (briefing.wrote) syncLater()
       const proposal = propose(briefing.proposals)
       return { text: [...briefingText(briefing), proposal.text].filter(Boolean).join('\n'), ask: proposal.ask }
     },

@@ -1,4 +1,4 @@
-import type { LocalState } from '@kairo/agent'
+import type { GoogleDeps, LocalState } from '@kairo/agent'
 import {
   completeTask,
   createTask,
@@ -40,6 +40,8 @@ export type AppDeps = {
   clock: Clock
   cloud: Cloud | null
   queue: OrderQueue | null
+  /** Correos y calendario por n8n. */
+  google?: Pick<GoogleDeps, 'n8n' | 'run'> | null
   outbox: Outbox
   sha256: (text: string) => string
   device: Device
@@ -96,7 +98,7 @@ const asRecord = (task: Task) => task as unknown as AnyRec
 const printable = (text: string) => text.replace(/[^\P{Cc}\n]/gu, ' ')
 
 export function createApp(deps: AppDeps) {
-  const { store, local, clock, cloud, queue, outbox, sha256, device, now, newId, baseDir = '', simulation } = deps
+  const { store, local, clock, cloud, queue, google = null, outbox, sha256, device, now, newId, baseDir = '', simulation } = deps
   let question: Question | null = null
   let signedIn = false
   let background: Promise<unknown> = Promise.resolve()
@@ -147,6 +149,7 @@ export function createApp(deps: AppDeps) {
     sha256,
     baseDir,
     syncLater,
+    google,
     cloud: cloud && {
       sync: async () => (signedIn ? cloud.syncNow() : 'sin_sesion'),
       claim: async (day) => {

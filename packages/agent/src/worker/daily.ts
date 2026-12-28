@@ -10,6 +10,7 @@ import {
   type SyncState,
 } from '@kairo/core'
 import type { LocalState } from '../store/sqlite-store.js'
+import { applyGoogle, readGoogle, type GoogleDeps } from './google.js'
 
 /** El último día que se inició en este equipo. */
 export const DAY_STARTED = 'day.started'
@@ -30,6 +31,8 @@ export type StartDayDeps = {
   device: Device
   now: () => Date
   timeoutMs?: number
+  /** `null` o ausente si n8n no está configurado. */
+  google?: GoogleDeps | null
 }
 
 const WARNINGS: Partial<Record<SyncState, string>> = {
@@ -62,8 +65,12 @@ async function claimDay(cloud: StartDayCloud, day: string, timeoutMs: number): P
   return Promise.race([attempt, timeout]).finally(() => clearTimeout(timer))
 }
 
-export async function startDay({ store, local, cloud, device, now, timeoutMs = TIMEOUT_MS }: StartDayDeps): Promise<Briefing> {
+/** `wrote`: la lectura de Google dejó algo por sincronizar. */
+export async function startDay(deps: StartDayDeps): Promise<Briefing & { wrote: boolean }> {
+  const { store, local, cloud, device, now, timeoutMs = TIMEOUT_MS, google } = deps
   const day = wallClock(now()).date
+  // Se lee a la vez que se sincroniza, y se aplica después.
+  const reading = google ? readGoogle(google.n8n, local, now, timeoutMs) : null
   const { won, warning }: Claim = cloud ? await claimDay(cloud, day, timeoutMs) : { won: null }
 
   // Sin el servidor, el saludo completo es para el primer inicio del día en este equipo.
@@ -72,11 +79,13 @@ export async function startDay({ store, local, cloud, device, now, timeoutMs = T
   await local.set(DAY_STARTED, day)
   if (first) await local.set(DAY_GREETED, day)
 
+  const read = google && reading ? await applyGoogle(await reading, { ...google, store, local, device, now }) : null
+
   const records = await store.list('task')
   const tasks = records.flatMap((record) => taskSchema.safeParse(record).data ?? [])
   const events = (await store.list('event')).flatMap((record) => calendarEventSchema.safeParse(record).data ?? [])
   const unreadable = records.length - tasks.length
-  return buildBriefing({
+  const briefing = buildBriefing({
     now: now(),
     first,
     device,
@@ -85,7 +94,9 @@ export async function startDay({ store, local, cloud, device, now, timeoutMs = T
     digest: readDigest(await store.list('digest')),
     warnings: [
       ...(warning ? [warning] : []),
+      ...(read?.warnings ?? []),
       ...(unreadable > 0 ? [`Omití tareas guardadas que no se pueden leer: ${unreadable}.`] : []),
     ],
   })
+  return { ...briefing, wrote: read?.wrote ?? false }
 }

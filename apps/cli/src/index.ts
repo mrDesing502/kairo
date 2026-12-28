@@ -1,4 +1,4 @@
-import { createSqliteStore, dataDir, readEnv } from '@kairo/agent'
+import { createN8nClient, createSqliteStore, dataDir, readEnv, runClaude } from '@kairo/agent'
 import { createClock, createSupabaseQueue, DEVICES, type OrderQueue } from '@kairo/core'
 import { createClient } from '@supabase/supabase-js'
 import { createHash, randomUUID } from 'node:crypto'
@@ -62,8 +62,10 @@ async function main() {
     cloud = createCloud({ client, url: env.supabase.url, store, clock, outbox: store.outbox })
     queue = createSupabaseQueue(queueClient(client))
   }
+  // Con la hora simulada no se leen los correos ni se llama a Claude de verdad.
+  const google = env.n8n && !simulation ? { n8n: createN8nClient(env.n8n), run: runClaude } : null
   const app = createApp({
-    store, local: store.local, clock, cloud, queue, outbox: store.outbox, sha256, device, newId: randomUUID,
+    store, local: store.local, clock, cloud, queue, google, outbox: store.outbox, sha256, device, newId: randomUUID,
     now: simulation?.now ?? (() => new Date()), baseDir: process.env.INIT_CWD, simulation,
   })
 

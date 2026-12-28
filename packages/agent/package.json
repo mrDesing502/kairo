@@ -14,6 +14,7 @@
     "build": "tsc -p tsconfig.build.json"
   },
   "dependencies": {
+    "@anthropic-ai/claude-agent-sdk": "^0.3.358",
     "@kairo/core": "0.0.0",
     "zod": "^4.6.7"
   }
