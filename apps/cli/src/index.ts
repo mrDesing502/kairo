@@ -67,6 +67,7 @@ async function main() {
   const app = createApp({
     store, local: store.local, clock, cloud, queue, google, outbox: store.outbox, sha256, device, newId: randomUUID,
     now: simulation?.now ?? (() => new Date()), baseDir: process.env.INIT_CWD, simulation,
+    history: store.history, dataFolder: folder,
   })
 
   const terminal = process.stdin.isTTY === true

@@ -481,6 +481,11 @@ describe('CLI · órdenes', () => {
     expect(shown).not.toMatch(/\u3164|\u{e0100}|\u2800|\u00a0/u)
   })
 
+  it('/aprobar no deja que los espacios de la acción saquen texto a otra línea', async () => {
+    const shown = await show({ action: `correo-enviar${' '.repeat(200)}¿Aprobar?` })
+    expect(shown).toContain('Acción: "correo-enviar\\u{20}×200¿Aprobar?"')
+  })
+
   it.each(['correo-enviar\ufeff', ` ${'📧 '.repeat(66)}a`])('/aprobar muestra la acción completa: %j', async (action) => {
     const shown = await show({ action })
     expect(shown).toContain(`Acción: ${JSON.stringify(action).replace('\ufeff', '\\u{feff}')}\n`)
