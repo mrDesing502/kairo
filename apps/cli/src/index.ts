@@ -5,19 +5,22 @@ import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { createInterface } from 'node:readline'
+import { clearLine, createInterface, cursorTo } from 'node:readline'
 import { Writable } from 'node:stream'
 import { parseArgs } from 'node:util'
 import { z } from 'zod'
 import { createApp, type Reply } from './app.js'
 import { createCloud } from './cloud.js'
 import { queueClient } from './queue-client.js'
+import { createSimulatedClock, isLocalUrl, parseSimulatedStart } from './time.js'
 
 const TIMEOUT_MS = 15_000
+const TICK_MS = 30_000
 
 const argsSchema = z.object({
   equipo: z.enum(DEVICES, `--equipo debe ser ${DEVICES.join(', ')}.`).default(process.platform === 'darwin' ? 'mac' : 'pc'),
   datos: z.string().min(1).optional(),
+  ahora: z.string().optional(),
 })
 
 const fetchWithTimeout: typeof fetch = (input, init) => {
@@ -30,10 +33,13 @@ const sha256 = (text: string) => createHash('sha256').update(text).digest('hex')
 const describe = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
 async function main() {
-  const { values } = parseArgs({ options: { equipo: { type: 'string' }, datos: { type: 'string' } } })
+  const { values } = parseArgs({ options: { equipo: { type: 'string' }, datos: { type: 'string' }, ahora: { type: 'string' } } })
   const args = argsSchema.safeParse(values)
   if (!args.success) throw new Error(args.error.issues.map((issue) => issue.message).join(' '))
-  const { equipo: device, datos } = args.data
+  const { equipo: device, datos, ahora } = args.data
+  // La hora simulada no debe tocar la lista ni la nube de verdad.
+  if (ahora !== undefined && !datos) throw new Error('--ahora necesita --datos <carpeta> para no tocar los datos reales.')
+  const simulation = ahora === undefined ? undefined : createSimulatedClock(parseSimulatedStart(ahora))
   // `npm run` deja la carpeta actual en la raíz del repositorio. Lo ya definido en el entorno manda.
   if (existsSync('.env')) process.loadEnvFile()
   const env = readEnv(process.env)
@@ -46,7 +52,8 @@ async function main() {
 
   let cloud: ReturnType<typeof createCloud> | null = null
   let queue: OrderQueue | null = null
-  if (env.supabase) {
+  const remoteBlocked = simulation !== undefined && env.supabase !== null && !isLocalUrl(env.supabase.url)
+  if (env.supabase && !remoteBlocked) {
     // La sesión vive solo en memoria: al salir hay que volver a entrar.
     const client = createClient(env.supabase.url, env.supabase.key, {
       auth: { persistSession: false },
@@ -56,7 +63,8 @@ async function main() {
     queue = createSupabaseQueue(queueClient(client))
   }
   const app = createApp({
-    store, clock, cloud, queue, outbox: store.outbox, sha256, device, now: () => new Date(), newId: randomUUID,
+    store, local: store.local, clock, cloud, queue, outbox: store.outbox, sha256, device, newId: randomUUID,
+    now: simulation?.now ?? (() => new Date()), baseDir: process.env.INIT_CWD, simulation,
   })
 
   const terminal = process.stdin.isTTY === true
@@ -77,7 +85,24 @@ async function main() {
     if (terminal && !closed) input.prompt()
   }
 
+  /** Muestra algo sin estropear lo que se está escribiendo. */
+  const interrupt = (text: string) => {
+    if (!text) return
+    if (!terminal || closed) return void say(text)
+    clearLine(process.stdout, 0)
+    cursorTo(process.stdout, 0)
+    say(text)
+    input.prompt(true)
+  }
+  const beat = (show: (text: string) => void) =>
+    app.tick().then(show, (error: unknown) => show(`Algo falló: ${describe(error)}`))
+
   say(`Kairo (equipo ${device})${cloud ? '' : ', solo en este equipo'}. Escribe /ayuda.`)
+  if (simulation) say(`Modo de prueba: hora simulada ${ahora}. /ahora HH:mm la adelanta.`)
+  if (remoteBlocked) say('Con --ahora no me conecto a una nube que no sea local.')
+  await beat(say)
+  const timer = setInterval(() => void beat(interrupt), TICK_MS)
+  timer.unref()
   prompt()
   for (let next = await lines.next(); !next.done; next = await lines.next()) {
     if (hidden) process.stdout.write('\n')
@@ -90,6 +115,7 @@ async function main() {
     else prompt()
   }
 
+  clearInterval(timer)
   input.close()
   await app.close()
   await cloud?.signOut()

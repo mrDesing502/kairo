@@ -14,6 +14,8 @@ export type FocusDay = {
   optionalAccepted: boolean
 }
 
+export const PAUSE_MINUTES = 15
+
 /** `target: null` libera todos los destinos. */
 export type FocusPassFields = { target: string | null; reason: string; until: string }
 export type FocusPass = Rec<FocusPassFields>
@@ -73,6 +75,22 @@ export const targetsOf = (target: string): readonly string[] => ALIASES[target] 
 
 const groupOf = (block: Block) => block.id.split('/')[0]
 
+/** Los bloques de un día puestos en el tiempo. */
+export function timeline(day: string, blocks: Block[], state: FocusDay) {
+  const midnight = startOfDay(day)
+  // `HH:mm` como instante; vale también para `24:00`.
+  const instant = (value: string) => midnight + (Number(value.slice(0, 2)) * 60 + Number(value.slice(3))) * 60_000
+  const blockAt = (ms: number) => blocks.find((each) => instant(each.start) <= ms && ms < instant(each.end)) ?? null
+
+  const endedAt = state.endedAt === null ? null : Date.parse(state.endedAt)
+  const endedBlock = endedAt === null ? null : blockAt(endedAt)
+  const ended = endedBlock && groupOf(endedBlock)
+  /** Si «terminar» libera el bloque vigente en `ms`, y desde cuándo. */
+  const endedFrom = (block: Block) => (groupOf(block) === ended ? endedAt : null)
+
+  return { midnight, instant, blockAt, endedFrom }
+}
+
 export type FocusStatus = { blocked: boolean; targets: string[]; until: string | null; block: Block | null }
 
 /** `blocks` son los del día de `now`, tal como los da `blocksFor`. */
@@ -84,18 +102,11 @@ export function focusAt(
   device: Device,
   blockedTargets: ScheduleConfig['blockedTargets'] = DEFAULT_SCHEDULE.blockedTargets,
 ): FocusStatus {
-  const day = wallClock(now).date
-  const midnight = startOfDay(day)
-  // `HH:mm` como instante; vale también para `24:00`.
-  const instant = (value: string) => midnight + (Number(value.slice(0, 2)) * 60 + Number(value.slice(3))) * 60_000
-  const blockAt = (ms: number) => blocks.find((each) => instant(each.start) <= ms && ms < instant(each.end)) ?? null
-
-  const endedBlock = state.endedAt === null ? null : blockAt(Date.parse(state.endedAt))
-  const ended = endedBlock && groupOf(endedBlock)
+  const { instant, blockAt, endedFrom } = timeline(wallClock(now).date, blocks, state)
 
   const targetsAt = (ms: number): string[] => {
     const block = blockAt(ms)
-    if (!block?.blocked || state.dayOff || groupOf(block) === ended) return []
+    if (!block?.blocked || state.dayOff || endedFrom(block) !== null) return []
     if (state.pausedUntil !== null && ms < Date.parse(state.pausedUntil)) return []
     const active = passes.filter(({ fields }) => ms < Date.parse(fields.until))
     if (active.some(({ fields }) => fields.target === null)) return []

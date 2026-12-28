@@ -36,7 +36,14 @@ export class AccountMismatchError extends Error {
   }
 }
 
+/** Apuntes de este equipo que no se sincronizan. */
+export type LocalState = {
+  get(key: string): Promise<string | null>
+  set(key: string, value: string): Promise<void>
+}
+
 export interface SqliteStore extends Store {
+  local: LocalState
   /** Órdenes por enviar, en el mismo archivo y por tanto ligadas a la misma cuenta. */
   outbox: Outbox
   /** Liga la carpeta a la primera cuenta que entra; con cualquier otra lanza `AccountMismatchError`. */
@@ -165,7 +172,18 @@ export function createSqliteStore(path: string): SqliteStore {
     },
   }
 
+  // En la tabla `meta`, con prefijo: las carpetas de antes no necesitan migración.
+  const local: LocalState = {
+    async get(key) {
+      return meta(`local:${key}`)
+    },
+    async set(key, value) {
+      setMeta.run(`local:${key}`, value)
+    },
+  }
+
   return {
+    local,
     outbox,
     async list(kind) {
       return records(db.prepare('SELECT json FROM records WHERE kind = ? ORDER BY rowid').all(kind))

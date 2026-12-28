@@ -2,7 +2,7 @@ import type { Device, Task } from './task.js'
 import { fold } from './text.js'
 
 const byText = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
-const open = (task: Task) => task.fields.status !== 'hecha' && task.fields.status !== 'archivada'
+export const isOpen = (task: Task) => task.fields.status !== 'hecha' && task.fields.status !== 'archivada'
 
 /** Vencida, vence hoy, prioridad del día y el resto. */
 function urgency({ fields }: Task, today: string): number {
@@ -13,7 +13,7 @@ function urgency({ fields }: Task, today: string): number {
 
 export function rankTasks(tasks: Task[], device: Device, today: string): Task[] {
   return tasks
-    .filter((task) => open(task) && (task.fields.assignee === device || task.fields.assignee === 'cualquiera'))
+    .filter((task) => isOpen(task) && (task.fields.assignee === device || task.fields.assignee === 'cualquiera'))
     .sort(
       (a, b) =>
         urgency(a, today) - urgency(b, today) ||
@@ -56,7 +56,7 @@ export function findTasks(tasks: Task[], query: string): Task[] {
   const wanted = words(query)
   if (wanted.length === 0) return []
   return tasks
-    .filter(open)
+    .filter(isOpen)
     .map((task) => {
       const title = words(task.fields.title)
       return { task, length: title.length, score: score(title, wanted) }

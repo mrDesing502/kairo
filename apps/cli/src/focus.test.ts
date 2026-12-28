@@ -27,6 +27,7 @@ function setup(start = '07:00', day?: string) {
   }
   const app = createApp({
     store,
+    local: { get: async () => null, set: async () => {} },
     clock,
     cloud,
     queue: null,

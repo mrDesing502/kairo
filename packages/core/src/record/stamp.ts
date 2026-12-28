@@ -18,6 +18,9 @@ export const stampSchema = z
   .string()
   .regex(new RegExp(`^\\d{${MS_DIGITS}}-\\d{${COUNTER_DIGITS}}-${DEVICE}$`), 'Sello inválido')
 
+/** El sello más antiguo posible, para valores que no deben pisar a ningún otro. */
+export const MIN_STAMP: Stamp = `${'0'.repeat(MS_DIGITS)}-${'0'.repeat(COUNTER_DIGITS)}-0`
+
 const deviceIdSchema = z.string().regex(new RegExp(`^${DEVICE}$`), 'Identificador de equipo inválido')
 
 /** Orden por código de carácter; nunca `localeCompare`. */

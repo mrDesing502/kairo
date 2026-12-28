@@ -1,17 +1,22 @@
+import { DAY_STARTED, type LocalState } from '@kairo/agent'
 import {
   blocksFor,
   calendarEventSchema,
+  createFocusLog,
   createFocusPass,
   editFocusDay,
+  editRecord,
   editSchedule,
   focusAt,
   focusDayId,
   focusPassSchema,
+  PAUSE_MINUTES,
   pomodoroSchema,
   readFocusDay,
   readSchedule,
   SCHEDULE_ID,
   targetsOf,
+  trackFocus,
   wallClock,
   type AnyRec,
   type Block,
@@ -20,11 +25,13 @@ import {
   type Device,
   type FocusAction,
   type FocusDay,
+  type FocusLog,
   type Store,
 } from '@kairo/core'
 
 type Deps = {
   store: Store
+  local: LocalState
   clock: Clock
   device: Device
   now: () => Date
@@ -34,7 +41,6 @@ type Deps = {
 
 type Permit = Extract<Command, { kind: 'permiso' }>
 
-const PAUSE_MINUTES = 15
 const USAGE = 'Para cambiar el pomodoro: /horario 25/5 o /horario 50/10.'
 const NOTHING_BLOCKED = 'Ahora no hay nada bloqueado.'
 
@@ -69,7 +75,11 @@ function hour(instant: string | Date): string {
 
 const later = (from: Date, minutes: number) => new Date(from.getTime() + minutes * 60_000).toISOString()
 
-export function createFocusCommands({ store, clock, device, now, newId, syncLater }: Deps) {
+export function createFocusCommands({ store, local, clock, device, now, newId, syncLater }: Deps) {
+  /** El tic anterior y el tramo que sigue abierto. En memoria: lo que pasa cerrado no cuenta. */
+  let since: Date | null = null
+  let open: FocusLog | null = null
+
   /** Todo lo guardado que decide el bloqueo en este momento. */
   async function load() {
     const moment = now()
@@ -84,7 +94,7 @@ export function createFocusCommands({ store, clock, device, now, newId, syncLate
     const status = focusAt(moment, blocks, state, passes, device, config.blockedTargets)
     // Lo que bloquearía sin pausas ni permisos: con uno vigente aún se puede terminar o alargar.
     const due = focusAt(moment, blocks, { ...state, pausedUntil: null }, [], device, config.blockedTargets)
-    return { moment, day, dayRecord, scheduleRecord, state, blocks, status, due }
+    return { moment, day, dayRecord, scheduleRecord, state, config, passes, blocks, status, due }
   }
 
   type Loaded = Awaited<ReturnType<typeof load>>
@@ -116,7 +126,43 @@ export function createFocusCommands({ store, clock, device, now, newId, syncLate
     return `Pomodoro: ${parsed.data.focus}/${parsed.data.rest}.`
   }
 
+  /** Anota el enfoque real desde el tic anterior. Solo desde que se inicia el día en este equipo. */
+  async function track(): Promise<void> {
+    if ((await local.get(DAY_STARTED)) !== wallClock(now()).date) {
+      since = open = null
+      return
+    }
+    const { moment, blocks, state, passes, config } = await load()
+    const targets = config.blockedTargets[device]
+    const spans = since ? trackFocus({ since, now: moment, blocks, state, passes, targets }) : []
+    since = moment
+
+    let closed = false
+    for (const span of spans) {
+      if (open?.fields.block === span.block && open.fields.end === span.start) {
+        open = editRecord(open, { end: span.end }, clock)
+      } else {
+        closed ||= open !== null
+        open = createFocusLog({ device, ...span }, { id: newId(), createdAt: span.start, clock })
+      }
+      await store.saveLocal(open as unknown as AnyRec)
+    }
+    if (open && open.fields.end !== moment.toISOString()) {
+      closed = true
+      open = null
+    }
+    // No en cada tic: solo cuando un tramo ya no va a crecer.
+    if (closed) syncLater()
+  }
+
   return {
+    track,
+    /** Al salir, el tramo abierto se cierra y se envía. */
+    async finish(): Promise<void> {
+      await track()
+      if (open) syncLater()
+    },
+
     async schedule(argument: string): Promise<string> {
       if (argument) return pomodoro(argument)
       const { blocks, status, state } = await load()

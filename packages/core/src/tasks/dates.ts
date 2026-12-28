@@ -51,7 +51,7 @@ const BEGIN_PATTERNS = [TIME, FRANJA, DATE].map((source) => new RegExp(`^${sourc
 const pad = (value: number) => String(value).padStart(2, '0')
 const isoDay = (year: number, month: number, day: number) => `${year}-${pad(month)}-${pad(day)}`
 
-function addDays(date: string, days: number): string {
+export function addDays(date: string, days: number): string {
   return new Date(Date.parse(`${date}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10)
 }
 

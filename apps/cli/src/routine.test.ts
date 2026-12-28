@@ -1,0 +1,381 @@
+import { startDay } from '@kairo/agent'
+import {
+  createClock,
+  createMemoryOutbox,
+  createMemoryStore,
+  createTask,
+  focusLogSchema,
+  focusMinutes,
+  type AnyRec,
+  type Store,
+  type Task,
+  type TaskFields,
+} from '@kairo/core'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterAll, describe, expect, it } from 'vitest'
+import { createApp, type Cloud } from './app.js'
+import { createSimulatedClock, isLocalUrl, parseSimulatedStart } from './time.js'
+
+const DAY = '2026-12-28'
+const at = (time: string, day = DAY) => new Date(`${day}T${time}.000-06:00`)
+const FULL = 'Estoy ingresando a su agenda'
+
+const root = mkdtempSync(join(tmpdir(), 'kairo-rutina-'))
+afterAll(() => rmSync(root, { recursive: true, force: true }))
+
+function memory() {
+  const values = new Map<string, string>()
+  return {
+    store: createMemoryStore(),
+    local: {
+      get: async (key: string) => values.get(key) ?? null,
+      set: async (key: string, value: string) => void values.set(key, value),
+    },
+  }
+}
+
+type Options = { start?: string; disk?: ReturnType<typeof memory>; cloud?: Partial<Cloud>; simulated?: boolean }
+
+function setup({ start = '07:00:00', disk = memory(), cloud, simulated = false }: Options = {}) {
+  let now = at(start)
+  let ids = 0
+  const syncs: number[] = []
+  const { store, local } = disk
+  const clock = createClock('pc', () => now.getTime())
+  const app = createApp({
+    store,
+    local,
+    clock,
+    cloud: {
+      signIn: async () => null,
+      syncNow: async () => {
+        syncs.push(1)
+        return 'al_dia'
+      },
+      state: () => 'al_dia',
+      ...cloud,
+    },
+    queue: null,
+    outbox: createMemoryOutbox(),
+    sha256: (text) => `h${[...text].reduce((hash, char) => (hash * 31 + char.charCodeAt(0)) % 1_000_000_007, 7)}`,
+    device: 'pc',
+    now: () => now,
+    newId: () => `${start}-${(ids += 1)}`,
+    baseDir: root,
+    simulation: simulated ? { advance: (ms) => void (now = new Date(now.getTime() + ms)) } : undefined,
+  })
+  const say = async (line: string) => (await app.handle(line)).text
+  const login = async () => {
+    await say('/entrar')
+    await say('a@example.com')
+    await say('secreta')
+    syncs.length = 0
+  }
+  const add = async (title: string, fields: Partial<TaskFields> = {}) => {
+    const id = `tarea-${title}`
+    const task = createTask({ title, ...fields }, { id, createdAt: at('05:00:00').toISOString(), clock })
+    await store.saveLocal(task as unknown as AnyRec)
+  }
+  const tasks = async () => (await store.list('task')) as unknown as Task[]
+  const byTitle = async (title: string) => (await tasks()).find((each) => each.fields.title === title)?.fields
+  const goTo = (time: string) => (now = at(time))
+  /** El temporizador de 30 segundos hasta la hora dada. */
+  const run = async (time: string) => {
+    const messages: string[] = []
+    while (now < at(time)) {
+      now = new Date(Math.min(now.getTime() + 30_000, at(time).getTime()))
+      const text = await app.tick()
+      if (text) messages.push(text)
+    }
+    return messages
+  }
+  return { app, say, login, add, tasks, byTitle, goTo, run, syncs, store, local, disk }
+}
+
+const minutes = async (store: Store) =>
+  focusMinutes(
+    (await store.list('focus_log')).map((record) => focusLogSchema.parse(record)),
+    DAY,
+  )
+
+describe('CLI · un día completo simulado', () => {
+  it('saludo, tres prioridades, enfoque con pausa y permiso, recordatorio y cierre', async () => {
+    const { say, add, byTitle, run, store } = setup()
+    await add('informe', { priority: 1 })
+    await add('llamar al banco', { dueOn: DAY, dueTime: '10:00' })
+    await add('correos')
+    await add('ordenar fotos')
+
+    const morning = await say('/iniciar-dia')
+    expect(morning).toContain(`Buenos días, señor. ${FULL}`)
+    expect(morning).toContain('1. llamar al banco')
+    expect(morning).toContain('2. informe')
+    expect(morning).toContain('3. correos')
+    expect(morning).not.toContain('ordenar fotos')
+    expect(morning).toContain('¿Empezamos')
+    await say('sí')
+    expect((await byTitle('informe'))?.topOn).toBe(DAY)
+    expect((await byTitle('ordenar fotos'))?.topOn).toBeNull()
+
+    await run('07:05:00')
+    await say('pausa el enfoque')
+    await run('07:40:00')
+    await say('necesito YouTube para GeoReport')
+    expect(await run('09:59:30')).toEqual([])
+    expect(await run('10:05:00')).toEqual(['Recordatorio (10:00): llamar al banco'])
+    await say('ya terminé el informe')
+    await run('19:45:00')
+
+    const closing = await say('/cierre')
+    // 5 antes de la pausa, 35 alrededor del permiso y tres bloques enteros de 100.
+    expect(await minutes(store)).toBe(340)
+    expect(closing).toContain('340 min')
+    expect(closing).toMatch(/Hecho \(1\):\n- informe/)
+    expect(closing).toContain('Pendiente (3):')
+    expect(closing).toContain('GeoReport')
+    expect(closing).toMatch(/Pasa a mañana:\n- llamar al banco[^\n]*\n- correos/)
+    await say('s')
+    expect(await byTitle('llamar al banco')).toMatchObject({ topOn: '2026-12-29', dueOn: DAY })
+    expect(await byTitle('correos')).toMatchObject({ topOn: '2026-12-29', dueOn: null })
+    expect((await byTitle('ordenar fotos'))?.topOn).toBeNull()
+  })
+
+  it('el mismo día corre con /ahora, minuto a minuto', async () => {
+    const { say, add, store } = setup({ simulated: true })
+    await add('llamar al banco', { dueOn: DAY, dueTime: '10:00' })
+    await say('/iniciar-dia')
+    await say('n')
+    const morning = await say('/ahora 10:05')
+    expect(morning).toContain('Recordatorio (10:00): llamar al banco')
+    expect(morning).toContain('10:05')
+    // 07:00–07:20, 07:30–08:20, 09:00–09:50 y 10:00–10:05.
+    expect(await minutes(store)).toBe(125)
+    expect(await say('/ahora 09:00')).toContain('Solo se avanza')
+    expect(await say('/ahora 25:00')).toContain('HH:mm')
+  })
+
+  it('/ahora solo existe en el modo de prueba', async () => {
+    expect(await setup().say('/ahora 10:00')).toContain('--ahora')
+  })
+})
+
+describe('CLI · enfoque registrado', () => {
+  it('sin /iniciar-dia no se registra nada', async () => {
+    const { run, store } = setup()
+    await run('07:10:00')
+    expect(await store.list('focus_log')).toEqual([])
+  })
+
+  it('no sincroniza en cada tic, solo al cerrar un tramo', async () => {
+    const { say, login, run, syncs, app } = setup()
+    await login()
+    await say('/iniciar-dia')
+    await app.close()
+    syncs.length = 0
+    await run('07:10:00')
+    expect(syncs).toEqual([])
+    await run('07:21:00')
+    await app.close()
+    expect(syncs.length).toBeGreaterThan(0)
+  })
+
+  it('un hueco de más de 2 minutos no cuenta', async () => {
+    const { say, run, goTo, app, store } = setup()
+    await say('/iniciar-dia')
+    await run('07:05:00')
+    goTo('07:15:00')
+    await app.tick()
+    await run('07:20:00')
+    expect(await minutes(store)).toBe(10)
+  })
+
+  it('al reiniciar sigue contando sin repetir /iniciar-dia ni los recordatorios', async () => {
+    const first = setup()
+    await first.add('tomar agua', { dueOn: DAY, dueTime: '07:02' })
+    await first.say('/iniciar-dia')
+    await first.say('n')
+    expect(await first.run('07:10:00')).toHaveLength(1)
+    await first.app.close()
+
+    const again = setup({ start: '07:11:00', disk: first.disk })
+    expect(await again.app.tick()).toBe('')
+    expect(await again.run('07:20:00')).toEqual([])
+    expect(await minutes(again.store)).toBe(19)
+  })
+
+  it('el permiso de un solo destino descuenta', async () => {
+    const { say, run, store } = setup()
+    await say('/iniciar-dia')
+    await run('07:05:00')
+    await say('dame youtube')
+    await run('07:20:00')
+    expect(await minutes(store)).toBe(5)
+  })
+})
+
+describe('CLI · recordatorios', () => {
+  it('avisa lo atrasado desde lo último revisado y solo de este equipo', async () => {
+    const { add, app, run } = setup()
+    await app.tick()
+    await add('mía', { dueOn: DAY, dueTime: '07:01' })
+    await add('del teléfono', { dueOn: DAY, dueTime: '07:01', assignee: 'telefono' })
+    expect(await run('07:02:00')).toEqual(['Recordatorio (07:01): mía'])
+  })
+
+  it('no salen mientras se escribe la contraseña y aparecen después', async () => {
+    const { say, add, app, goTo } = setup()
+    await app.tick()
+    await add('secreta', { dueOn: DAY, dueTime: '07:01' })
+    await say('/entrar')
+    await say('a@example.com')
+    goTo('07:02:00')
+    expect(await app.tick()).toBe('')
+    await say('clave')
+    expect(await app.tick()).toContain('secreta')
+  })
+
+  it('quita los caracteres de control', async () => {
+    const { add, app, goTo } = setup()
+    await app.tick()
+    await add('a\u001b[2Jb', { dueOn: DAY, dueTime: '07:01' })
+    goTo('07:02:00')
+    expect(await app.tick()).not.toContain('\u001b')
+  })
+
+  it('un tic no se cruza con una orden en curso', async () => {
+    let release: () => void = () => {}
+    const waiting = new Promise<void>((resolve) => (release = resolve))
+    const { say, login, add, app, goTo } = setup({
+      cloud: {
+        claimDay: async () => {
+          await waiting
+          return true
+        },
+      },
+    })
+    await login()
+    await app.tick()
+    await add('pronto', { dueOn: DAY, dueTime: '07:01' })
+    const started = say('/iniciar-dia')
+    goTo('07:02:00')
+    expect(await app.tick()).toBe('')
+    release()
+    expect(await started).toContain(FULL)
+    expect(await app.tick()).toContain('pronto')
+  })
+})
+
+describe('CLI · /iniciar-dia y /prioridades', () => {
+  it('reclama el día en la nube con el equipo', async () => {
+    const claims: string[] = []
+    const { say, login } = setup({
+      cloud: { claimDay: async (day, device) => claims.push(`${day} ${device}`) === 0 },
+    })
+    await login()
+    expect(await say('/iniciar-dia')).not.toContain(FULL)
+    expect(claims).toEqual([`${DAY} pc`])
+  })
+
+  it('sin sesión avisa', async () => {
+    expect(await setup().say('/iniciar-dia')).toContain('/entrar')
+  })
+
+  it('startDay se exporta para las apps', () => {
+    expect(startDay).toBeTypeOf('function')
+  })
+
+  it('contestar «n» no marca prioridades; /prioridades las propone y luego las muestra', async () => {
+    const { say, add, byTitle } = setup()
+    for (const title of ['a', 'b', 'c', 'd']) await add(title)
+    await say('/iniciar-dia')
+    await say('n')
+    expect((await byTitle('a'))?.topOn).toBeNull()
+    const proposal = await say('/prioridades')
+    expect(proposal).toContain('¿Empezamos')
+    expect(proposal).not.toContain('4. ')
+    await say('si')
+    const today = await say('/prioridades')
+    expect(today).toContain('Prioridades de hoy')
+    expect(today).not.toContain('¿Empezamos')
+    expect(today).not.toContain('- d')
+  })
+
+  it('sin tareas no pregunta', async () => {
+    const { say } = setup()
+    expect(await say('/prioridades')).toContain('No hay tareas pendientes')
+  })
+
+  it('la ayuda incluye la rutina', async () => {
+    const help = await setup().say('/ayuda')
+    for (const text of ['/iniciar-dia', '/sugerencias', '/prioridades', '/cierre']) expect(help).toContain(text)
+  })
+})
+
+describe('CLI · /sugerencias', () => {
+  const folder = join(root, 'geo report')
+  mkdirSync(join(folder, 'docs'), { recursive: true })
+  const plan = join(folder, 'docs', 'PLAN.md')
+  const content = '# Plan\r\n- [ ] **uno**\r\n- [x] hecho\r\n- [ ] dos\r\n- [ ] tres\r\n'
+  writeFileSync(plan, content)
+
+  it('lee, acepta y descarta sin tocar el archivo ni revivir nada', async () => {
+    const { say, tasks } = setup()
+    const read = await say(`/sugerencias leer ${plan}`)
+    expect(read).toContain('1. uno · geo report')
+    expect(read).toContain('3. tres · geo report')
+    expect(read).not.toContain('hecho')
+
+    expect(await say('/sugerencias aceptar 1')).toContain('uno')
+    expect(await say('/sugerencias descartar 2')).toContain('dos')
+    // Los números siguen siendo los de la lista mostrada.
+    expect(await say('/sugerencias aceptar 3')).toContain('tres')
+    expect(await say('/sugerencias aceptar 1')).toContain('Ya')
+    expect(await say('/sugerencias aceptar 2')).toContain('descartada')
+    expect(await say('/sugerencias aceptar 9')).toContain('del 1 al 3')
+    expect((await tasks()).map((each) => each.fields.title)).toEqual(['uno', 'tres'])
+
+    expect(await say(`/sugerencias leer ${plan}`)).toContain('No hay sugerencias nuevas')
+    expect(readFileSync(plan, 'utf8')).toBe(content)
+  })
+
+  it('admite @proyecto, rutas relativas y entre comillas', async () => {
+    const { say } = setup()
+    expect(await say('/sugerencias leer "geo report/docs/PLAN.md" @otro')).toContain('1. uno · otro')
+  })
+
+  it('pide la lista antes de elegir y explica lo que no puede leer', async () => {
+    const { say } = setup()
+    expect(await say('/sugerencias aceptar 1')).toContain('/sugerencias')
+    expect(await say('/sugerencias leer no-existe.md')).toContain('No pude leer')
+    expect(await say('/sugerencias leer geo report')).toContain('No pude leer')
+    expect(await say('/sugerencias borrar 1')).toContain('/sugerencias leer')
+    expect(await say('/sugerencias')).toContain('No hay sugerencias nuevas')
+  })
+})
+
+describe('modo de hora simulada', () => {
+  it('lee la hora de Guatemala y rechaza lo que no existe', () => {
+    expect(parseSimulatedStart('2026-12-28T07:00').toISOString()).toBe('2026-12-28T13:00:00.000Z')
+    for (const bad of ['2026-02-30T07:00', '2026-12-28T24:00', '2026-12-28', 'hoy']) {
+      expect(() => parseSimulatedStart(bad)).toThrow('YYYY-MM-DDTHH:mm')
+    }
+  })
+
+  it('avanza con el reloj real', () => {
+    let real = 5000
+    const clock = createSimulatedClock(at('07:00:00'), () => real)
+    real += 1500
+    expect(clock.now()).toEqual(new Date(at('07:00:00').getTime() + 1500))
+    clock.advance(60_000)
+    expect(clock.now()).toEqual(new Date(at('07:01:00').getTime() + 1500))
+  })
+
+  it('solo admite una nube local', () => {
+    expect(isLocalUrl('http://127.0.0.1:54321')).toBe(true)
+    expect(isLocalUrl('http://localhost:54321')).toBe(true)
+    expect(isLocalUrl('https://abc.supabase.co')).toBe(false)
+    expect(isLocalUrl('https://127.0.0.1.example.com')).toBe(false)
+  })
+})

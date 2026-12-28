@@ -5,10 +5,12 @@ import {
   createSync,
   sendOutbox,
   type Clock,
+  type Device,
   type Outbox,
   type RpcClient,
   type Store,
 } from '@kairo/core'
+import { z } from 'zod'
 import type { Cloud } from './app.js'
 
 /** Lo que se usa de `SupabaseClient`. */
@@ -65,6 +67,11 @@ export function createCloud({ client, url, store, clock, outbox }: Options): Clo
     },
     signOut: async () => {
       if (signedIn) await signOut()
+    },
+    async claimDay(day: string, device: Device) {
+      const { data, error } = await client.rpc('claim_daily', { p_day: day, p_device: device })
+      if (error) throw new Error(error.message)
+      return z.boolean().parse(data)
     },
     syncNow: async () => (signedIn ? sync.syncNow() : 'sin_sesion'),
     state: () => (signedIn ? sync.state() : 'sin_sesion'),
