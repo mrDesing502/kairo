@@ -107,6 +107,9 @@ function fakeClaude(act: (hands: Hands) => Promise<void> | void, reply: ClaudeRe
   return { run, seen }
 }
 
+/** Un archivo del sistema: en Linux y Mac, `C:\` es solo un nombre raro dentro de la copia. */
+const OUTSIDE = process.platform === 'win32' ? 'C:\\Windows\\win.ini' : '/etc/passwd'
+
 const order = (patch: Partial<Order> = {}): Order => ({
   id: '11111111-1111-4111-8111-111111111111',
   type: 'trabajo',
@@ -293,7 +296,7 @@ describe('pedir: copia, Claude y diff', () => {
     createRepo({ 'a.txt': 'CLAVE pública\n', '.env': 'CLAVE=secreta\n', 'sub/.env.local': 'CLAVE=otra\n' })
     let found = ''
     await propose(async (hands) => {
-      expect(hands.read('C:\\Windows\\win.ini')).toBeNull()
+      expect(hands.read(OUTSIDE)).toBeNull()
       expect(hands.read('.env')).toBeNull()
       expect(hands.read(join(project, 'a.txt'))).toBeNull()
       expect(hands.read('..\\..\\x')).toBeNull()
@@ -308,7 +311,7 @@ describe('pedir: copia, Claude y diff', () => {
     expect(found).toContain('a.txt:1: CLAVE pública')
     expect(found).not.toMatch(/secreta|otra|\.env/)
     const denied = history.filter((entry) => entry.action === 'acceso-negado')
-    expect(denied.map((entry) => entry.target)).toEqual(expect.arrayContaining(['C:\\Windows\\win.ini', '.env', 'Bash']))
+    expect(denied.map((entry) => entry.target)).toEqual(expect.arrayContaining([OUTSIDE, '.env', 'Bash']))
     expect(JSON.stringify(history)).not.toContain('secreta')
   })
 
