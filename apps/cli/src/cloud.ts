@@ -1,5 +1,14 @@
 import { AccountMismatchError } from '@kairo/agent'
-import { createSupabaseRemote, createSync, type Clock, type RpcClient, type Store } from '@kairo/core'
+import {
+  createOrderSender,
+  createSupabaseRemote,
+  createSync,
+  sendOutbox,
+  type Clock,
+  type Outbox,
+  type RpcClient,
+  type Store,
+} from '@kairo/core'
 import type { Cloud } from './app.js'
 
 /** Lo que se usa de `SupabaseClient`. */
@@ -18,6 +27,8 @@ type Options = {
   url: string
   store: Store & { bindAccount(url: string, userId: string): void }
   clock: Clock
+  /** Órdenes por enviar en cada sincronización. */
+  outbox?: Outbox
 }
 
 function explain(status: number | undefined): string {
@@ -27,8 +38,9 @@ function explain(status: number | undefined): string {
   return 'No pude entrar. Inténtalo de nuevo.'
 }
 
-export function createCloud({ client, url, store, clock }: Options): Cloud & { signOut(): Promise<void> } {
-  const sync = createSync(store, createSupabaseRemote(client), clock)
+export function createCloud({ client, url, store, clock, outbox }: Options): Cloud & { signOut(): Promise<void> } {
+  const flush = outbox && (() => sendOutbox(outbox, createOrderSender(client)))
+  const sync = createSync(store, createSupabaseRemote(client), clock, flush)
   let signedIn = false
   const signOut = async () => {
     signedIn = false

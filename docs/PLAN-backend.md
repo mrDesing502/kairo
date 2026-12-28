@@ -243,17 +243,17 @@ type Approval = { id: string; orderId: string; action: string; preview: unknown;
 | Función SQL | Regla |
 |---|---|
 | `create_order` | El id lo pone el equipo; repetirla no duplica |
-| `claim_order(device, capabilities)` | `for update skip locked`; reserva de 2 minutos. Con más de 24 horas pasa a `por_confirmar` |
-| `confirm_order`, `cancel_order` | Las usa el usuario desde cualquier equipo |
-| `renew_order` | Cada 30 segundos; falla si ya no es suya |
-| `request_approval`, `resolve_approval` | La orden suelta su reserva mientras espera; al aprobarse vuelve a la cola |
-| `use_approval(id, hash)` | Una sola vez y solo con el mismo hash; marca `effect_started` en la misma transacción |
-| `finish_order` | Guarda el resultado y cierra |
+| `claim_order(device, capabilities)` | `for update skip locked`; reserva de 2 minutos y devuelve una ficha (`claim_token`) que no se lee por `select`. Con más de 24 horas desde creación, confirmación o aprobación pasa a `por_confirmar` |
+| `confirm_order(id)`, `cancel_order(id)` | Las usa el usuario desde cualquier equipo. Confirmar conserva `effect_started` salvo desde `por_revisar`; cancelar devuelve `boolean` con `effect_started` |
+| `renew_order(id, claim_token)` | Cada 30 segundos; falla si la ficha no es la vigente |
+| `request_approval(id, order_id, claim_token, action, preview, payload_hash)`, `resolve_approval(id, approve)` | La orden suelta su reserva mientras espera; al aprobarse vuelve a la cola y al rechazarse queda `cancelada`. Repetir la petición de una usada o rechazada falla |
+| `use_approval(id, claim_token, hash)` | Una sola vez y solo con el mismo hash; marca `effect_started` y renueva la reserva 2 minutos en la misma transacción |
+| `finish_order(id, claim_token, status, result)` | `hecha` o `fallida`; guarda el resultado y cierra |
 | `requeue_expired` | La llama `claim_order`: sin efectos vuelve a la cola; con efectos pasa a `por_revisar` |
 
-- [ ] Pruebas pgTAP: dos reclamos dan una sola ejecución; reserva vencida sin efectos vuelve a la cola y con efectos pasa a `por_revisar`; una orden de 25 horas pide confirmación; un equipo sin la capacidad no la recibe; una aprobación usada, rechazada o con otro hash falla; otro usuario no ve ni toca nada.
-- [ ] `queue.ts`: las órdenes creadas sin internet se guardan en una bandeja local y se envían en `syncNow()`. Prueba: se pierde la respuesta y queda una sola orden.
-- [ ] CLI: `/pedir`, `/ordenes`, `/aprobar`, `/rechazar`, `/cancelar`. `/aprobar` muestra el contenido exacto y exige escribir «sí».
+- [x] Pruebas pgTAP: dos reclamos dan una sola ejecución; reserva vencida sin efectos vuelve a la cola y con efectos pasa a `por_revisar`; una orden de 25 horas pide confirmación; un equipo sin la capacidad no la recibe; una aprobación usada, rechazada o con otro hash falla; otro usuario no ve ni toca nada.
+- [x] `queue.ts`: las órdenes creadas sin internet se guardan en una bandeja local y se envían en `syncNow()`. Prueba: se pierde la respuesta y queda una sola orden.
+- [x] CLI: `/pedir`, `/ordenes`, `/aprobar`, `/rechazar`, `/cancelar`. `/aprobar` muestra el contenido exacto y exige escribir «sí»; `/confirmar` reactiva las `por_confirmar` y `por_revisar`.
 
 ### Tarea 6: Horario y enfoque
 

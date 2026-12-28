@@ -1,4 +1,19 @@
-import { createClock, createMemoryStore, createTask, type SyncState, type Task } from '@kairo/core'
+import {
+  createClock,
+  createMemoryOutbox,
+  createMemoryStore,
+  createOrder,
+  createTask,
+  payloadHash,
+  QueueError,
+  RemoteError,
+  type Approval,
+  type Order,
+  type OrderQueue,
+  type SyncState,
+  type Task,
+} from '@kairo/core'
+import { createHash } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
 import { createApp, type Cloud } from './app.js'
 
@@ -23,18 +38,24 @@ function fakeCloud(overrides: Partial<Cloud> = {}) {
   return { cloud, log, setState: (next: SyncState) => (state = next) }
 }
 
-function setup(cloud: Cloud | null = null) {
+const sha256 = (text: string) => createHash('sha256').update(text).digest('hex')
+const uuid = (n: number) => `${n.toString(16).padStart(8, '0')}-0000-4000-8000-000000000000`
+
+function setup(cloud: Cloud | null = null, queue: OrderQueue | null = null) {
+  const outbox = createMemoryOutbox()
   const store = createMemoryStore()
   const clock = createClock('pc', () => NOW.getTime())
   let ids = 0
-  const app = createApp({ store, clock, cloud, device: 'pc', now: () => NOW, newId: () => `id${(ids += 1)}` })
+  const app = createApp({
+    store, clock, cloud, queue, outbox, sha256, device: 'pc', now: () => NOW, newId: () => uuid((ids += 1)),
+  })
   const say = async (line: string) => (await app.handle(line)).text
   const tasks = async () => (await store.list('task')) as unknown as Task[]
   const add = async (title: string, fields: Partial<Task['fields']> = {}) => {
     const task = createTask({ title, ...fields }, { id: `id${(ids += 1)}`, createdAt: NOW.toISOString(), clock })
     await store.saveLocal(task as unknown as Parameters<typeof store.saveLocal>[0])
   }
-  return { app, store, say, tasks, add }
+  return { app, store, say, tasks, add, outbox }
 }
 
 async function login(say: (line: string) => Promise<string>) {
@@ -248,5 +269,256 @@ describe('CLI · terminal', () => {
     await add('Pagar\u001b[2J luz')
     expect(await say('/lista')).not.toContain('\u001b')
     expect(await say('completa la tarea pagar')).not.toContain('\u001b')
+  })
+})
+
+const ORDER = uuid(0xaaaa0001)
+const APPROVAL = uuid(0xbbbb0001)
+
+const anOrder = (patch: Partial<Order> = {}): Order => ({
+  id: ORDER, type: 'correo', request: 'escribe a Ana', project: null, needs: ['claude', 'n8n'],
+  status: 'espera_aprobacion', claimedBy: null, effectStarted: false, result: null,
+  createdAt: NOW.toISOString(), ...patch,
+})
+
+const PREVIEW = { para: 'ana@example.com', asunto: 'Hola', cuerpo: 'línea uno\nlínea dos\u001b[2J\u202e' }
+
+const anApproval = (patch: Partial<Approval> = {}): Approval => ({
+  id: APPROVAL, orderId: ORDER, action: 'correo-enviar', preview: PREVIEW,
+  payloadHash: payloadHash('correo-enviar', PREVIEW, sha256), status: 'pendiente', ...patch,
+})
+
+function fakeQueue(orders: Order[] = [anOrder()], approvals: Approval[] = [anApproval()]) {
+  const log: unknown[][] = []
+  const control: { fail: Error | null } = { fail: null }
+  const call = async (...entry: unknown[]) => {
+    if (control.fail) throw control.fail
+    log.push(entry)
+  }
+  const queue: OrderQueue = {
+    create: (order) => call('create', order.id),
+    claim: async () => null,
+    confirm: (id) => call('confirm', id),
+    cancel: async (id) => {
+      await call('cancel', id)
+      return orders.find((each) => each.id === id)?.effectStarted ?? false
+    },
+    renew: (id) => call('renew', id),
+    requestApproval: (input) => call('request', input.id),
+    resolveApproval: (id, approve) => call('resolve', id, approve),
+    useApproval: (id) => call('use', id),
+    finish: (id) => call('finish', id),
+    orders: async () => {
+      if (control.fail) throw control.fail
+      return orders
+    },
+    approvals: async () => {
+      if (control.fail) throw control.fail
+      return approvals
+    },
+  }
+  return { queue, log, control }
+}
+
+async function withQueue(orders?: Order[], approvals?: Approval[]) {
+  const fake = fakeQueue(orders, approvals)
+  const context = setup(fakeCloud().cloud, fake.queue)
+  await login(context.say)
+  return { ...context, ...fake }
+}
+
+describe('CLI · órdenes', () => {
+  it('/pedir anota sin conexión y /ordenes la muestra como pendiente de envío', async () => {
+    const { say, outbox } = setup()
+    expect(await say('/pedir')).toContain('/pedir')
+    expect(await say('/pedir arregla el fallo del inicio')).toContain('Orden anotada')
+    expect(await say('/pedir correo: @kairo escribe a Ana')).toContain('Orden anotada')
+    expect(await outbox.pending()).toMatchObject([
+      { type: 'trabajo', request: 'arregla el fallo del inicio', project: null, needs: ['claude'] },
+      { type: 'correo', request: 'escribe a Ana', project: 'kairo', needs: ['claude', 'n8n'] },
+    ])
+    const list = await say('/ordenes')
+    expect(list).toContain('Por enviar')
+    expect(list).toContain('arregla el fallo del inicio')
+    expect(await say('/pedir ' + 'x'.repeat(4001))).toContain('4000')
+    expect(await say('/estado')).toContain('Órdenes por enviar: 2')
+  })
+
+  it('/ordenes muestra las apartadas con su motivo', async () => {
+    const { say, outbox } = setup()
+    await outbox.add(createOrder({ type: 'trabajo', request: 'rota' }, { id: uuid(7), createdAt: NOW.toISOString() }))
+    await outbox.setAside(uuid(7), 'no vale')
+    const list = await say('/ordenes')
+    expect(list).toContain('rota')
+    expect(list).toContain('no vale')
+  })
+
+  it.each(['/aprobar', '/rechazar x', '/cancelar x', '/confirmar x'])('%s requiere conexión', async (line) => {
+    expect(await setup().say(line)).toContain('Supabase')
+    const { queue, log } = fakeQueue()
+    expect(await setup(fakeCloud().cloud, queue).say(line)).toContain('/entrar')
+    const signed = await withQueue()
+    signed.control.fail = new RemoteError('sin_conexion')
+    expect(await signed.say(line === '/aprobar' ? line : line.replace('x', 'aaaa'))).toContain('Sin conexión')
+    expect(log).toEqual([])
+  })
+
+  it('/ordenes lista lo de la nube', async () => {
+    const { say } = await withQueue()
+    const list = await say('/ordenes')
+    expect(list).toContain('aaaa0001')
+    expect(list).toContain('espera_aprobacion')
+    expect(list).toContain('escribe a Ana')
+    expect(list).toContain('correo-enviar')
+  })
+
+  it('/aprobar muestra el contenido exacto, neutraliza el control y aprueba solo con «sí»', async () => {
+    const { say, log } = await withQueue()
+    const shown = await say('/aprobar aaaa')
+    for (const text of ['correo-enviar', 'ana@example.com', 'Hola', 'línea uno', 'línea dos', '«sí»']) {
+      expect(shown).toContain(text)
+    }
+    expect(shown).toContain('\\u{1b}')
+    expect(shown).toContain('\\u{202e}')
+    expect(shown).not.toContain('\u001b')
+    expect(shown).not.toContain('\u202e')
+    expect(log).toEqual([])
+    expect(await say('sí')).toContain('Aprobad')
+    expect(log).toEqual([['resolve', APPROVAL, true]])
+  })
+
+  it.each(['s', 'si', 'ok', 'n', ''])('/aprobar no aprueba con «%s»', async (answer) => {
+    const { say, log } = await withQueue()
+    await say('/aprobar')
+    expect(await say(answer)).toContain('No aprobé')
+    await say('sí')
+    expect(log).toEqual([])
+  })
+
+  it('una orden nueva cancela la pregunta de aprobación', async () => {
+    const { say, log } = await withQueue()
+    await say('/aprobar')
+    await say('/estado')
+    await say('sí')
+    expect(log).toEqual([])
+  })
+
+  it('/aprobar se niega si el contenido no coincide con su hash', async () => {
+    const { say, log } = await withQueue(undefined, [anApproval({ preview: { ...PREVIEW, para: 'otro@example.com' } })])
+    const reply = await say('/aprobar')
+    expect(reply).toContain('no coincide')
+    expect(reply).not.toContain('«sí»')
+    await say('sí')
+    expect(log).toEqual([])
+  })
+
+  it('con varias pendientes pide elegir', async () => {
+    const other = anApproval({ id: uuid(0xbbbb0002), orderId: uuid(0xaaaa0002) })
+    const { say, log } = await withQueue(undefined, [anApproval(), other])
+    const reply = await say('/aprobar')
+    expect(reply).toContain('aaaa0001')
+    expect(reply).toContain('aaaa0002')
+    expect(await say('/aprobar aaaa')).toContain('más de una')
+    expect(await say('/aprobar zzzz')).toContain('No encontré')
+    await say('/rechazar aaaa0002')
+    expect(log).toEqual([['resolve', other.id, false]])
+  })
+
+  it('sin pendientes lo dice', async () => {
+    const { say } = await withQueue([], [])
+    expect(await say('/aprobar')).toContain('No hay')
+  })
+
+  it('/cancelar cancela una orden no terminada', async () => {
+    const { say, log } = await withQueue()
+    expect(await say('/cancelar')).toContain('/cancelar')
+    expect(await say('/cancelar aaa')).toContain('4')
+    expect(await say('/cancelar aaaa')).toContain('Cancelada')
+    expect(log).toEqual([['cancel', ORDER]])
+  })
+
+  it('/confirmar confirma una por_confirmar', async () => {
+    const { say, log } = await withQueue([anOrder({ status: 'por_confirmar' })], [])
+    expect(await say('/confirmar aaaa')).toContain('cola')
+    expect(log).toEqual([['confirm', ORDER]])
+  })
+
+  it('/confirmar de una por_revisar con efectos avisa y exige «sí»', async () => {
+    const { say, log } = await withQueue([anOrder({ status: 'por_revisar', effectStarted: true })], [])
+    expect(await say('/confirmar aaaa')).toContain('«sí»')
+    await say('no')
+    expect(log).toEqual([])
+    await say('/confirmar aaaa')
+    expect(await say('sí')).toContain('cola')
+    expect(log).toEqual([['confirm', ORDER]])
+  })
+
+  it('/confirmar de una por_confirmar con efectos también exige «sí»', async () => {
+    const { say, log } = await withQueue([anOrder({ status: 'por_confirmar', effectStarted: true })], [])
+    const reply = await say('/confirmar aaaa')
+    expect(reply).toContain('«sí»')
+    expect(reply).toContain('efectos')
+    await say('no')
+    expect(log).toEqual([])
+    await say('/confirmar aaaa')
+    await say('sí')
+    expect(log).toEqual([['confirm', ORDER]])
+  })
+
+  it.each([true, false])('/cancelar avisa según lo que diga la nube al cancelar (%s)', async (effects) => {
+    const context = await withQueue([anOrder({ effectStarted: !effects })])
+    context.queue.cancel = async () => effects
+    expect((await context.say('/cancelar aaaa')).includes('Ojo')).toBe(effects)
+  })
+
+  const show = async (patch: { action?: string; preview?: unknown }) => {
+    const action = patch.action ?? 'correo-enviar'
+    const preview = patch.preview ?? PREVIEW
+    const approval = anApproval({ action, preview, payloadHash: payloadHash(action, preview, sha256) })
+    return (await withQueue(undefined, [approval])).say('/aprobar')
+  }
+
+  it('/aprobar hace visible todo lo invisible, en claves, textos y bloques', async () => {
+    const hidden = '\u3164\u{e0100}\u2800\u00a0'
+    const shown = await show({ preview: { [`k${hidden}`]: `${hidden}fin`, bloque: `a\n${hidden}\nz${hidden}` } })
+    for (const code of ['3164', 'e0100', '2800', 'a0']) {
+      expect(shown.split(`\\u{${code}}`)).toHaveLength(5)
+    }
+    expect(shown).not.toMatch(/\u3164|\u{e0100}|\u2800|\u00a0/u)
+  })
+
+  it.each(['correo-enviar\ufeff', ` ${'📧 '.repeat(66)}a`])('/aprobar muestra la acción completa: %j', async (action) => {
+    const shown = await show({ action })
+    expect(shown).toContain(`Acción: ${JSON.stringify(action).replace('\ufeff', '\\u{feff}')}\n`)
+  })
+
+  it('/aprobar no confunde el texto \\u{202e} con el carácter', async () => {
+    const block = async (line: string) => (await show({ preview: { t: `x\n${line}` } })).split('  | x\n')[1]?.split('\n')[0]
+    const lines = ['\u202e', '\\u{202e}', '\\\u202e', '\\\\u{202e}']
+    const shown = await Promise.all(lines.map(block))
+    expect(shown[0]).toBe('    | \\u{202e}')
+    expect(shown[1]).toBe('    | \\\\u{202e}')
+    expect(new Set(shown).size).toBe(lines.length)
+  })
+
+  it('explica por qué la nube rechaza una acción', async () => {
+    const { say, control } = await withQueue()
+    await say('/aprobar')
+    control.fail = new QueueError('otro', 'Esa aprobación ya estaba resuelta', 'aprobacion')
+    expect(await say('sí')).toContain('ya estaba resuelta')
+  })
+
+  it('un pedido no puede fingir líneas en la lista', async () => {
+    const { say } = await withQueue([anOrder({ request: 'a\n  - falsa\u001b[2J' })], [])
+    const list = await say('/ordenes')
+    expect(list).not.toContain('\n  - falsa')
+    expect(list).not.toContain('\u001b')
+  })
+
+  it('la ayuda incluye los comandos nuevos', async () => {
+    const help = await setup().say('/ayuda')
+    for (const name of ['/pedir', '/ordenes', '/aprobar', '/rechazar', '/cancelar', '/confirmar']) {
+      expect(help).toContain(name)
+    }
   })
 })

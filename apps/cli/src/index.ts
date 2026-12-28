@@ -1,7 +1,7 @@
 import { createSqliteStore, dataDir, readEnv } from '@kairo/agent'
-import { createClock, DEVICES } from '@kairo/core'
+import { createClock, createSupabaseQueue, DEVICES, type OrderQueue } from '@kairo/core'
 import { createClient } from '@supabase/supabase-js'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -11,6 +11,7 @@ import { parseArgs } from 'node:util'
 import { z } from 'zod'
 import { createApp, type Reply } from './app.js'
 import { createCloud } from './cloud.js'
+import { queueClient } from './queue-client.js'
 
 const TIMEOUT_MS = 15_000
 
@@ -23,6 +24,8 @@ const fetchWithTimeout: typeof fetch = (input, init) => {
   const timeout = AbortSignal.timeout(TIMEOUT_MS)
   return fetch(input, { ...init, signal: init?.signal ? AbortSignal.any([init.signal, timeout]) : timeout })
 }
+
+const sha256 = (text: string) => createHash('sha256').update(text).digest('hex')
 
 const describe = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
@@ -42,15 +45,19 @@ async function main() {
   const clock = createClock(device, Date.now, (await store.lastStamp()) ?? undefined)
 
   let cloud: ReturnType<typeof createCloud> | null = null
+  let queue: OrderQueue | null = null
   if (env.supabase) {
     // La sesión vive solo en memoria: al salir hay que volver a entrar.
     const client = createClient(env.supabase.url, env.supabase.key, {
       auth: { persistSession: false },
       global: { fetch: fetchWithTimeout },
     })
-    cloud = createCloud({ client, url: env.supabase.url, store, clock })
+    cloud = createCloud({ client, url: env.supabase.url, store, clock, outbox: store.outbox })
+    queue = createSupabaseQueue(queueClient(client))
   }
-  const app = createApp({ store, clock, cloud, device, now: () => new Date(), newId: randomUUID })
+  const app = createApp({
+    store, clock, cloud, queue, outbox: store.outbox, sha256, device, now: () => new Date(), newId: randomUUID,
+  })
 
   const terminal = process.stdin.isTTY === true
   let hidden = false

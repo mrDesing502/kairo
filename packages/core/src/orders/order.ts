@@ -1,0 +1,95 @@
+import { z } from 'zod'
+import { canonical } from '../record/canonical.js'
+import { hasUnstorableText } from '../record/text.js'
+
+export const CAPABILITIES = ['claude', 'n8n', 'vault'] as const
+export const ORDER_TYPES = ['trabajo', 'documento', 'correo', 'evento'] as const
+export const ORDER_STATUSES = [
+  'en_cola', 'por_confirmar', 'en_curso', 'espera_aprobacion', 'por_revisar', 'hecha', 'fallida', 'cancelada',
+] as const
+export const APPROVAL_STATUSES = ['pendiente', 'aprobada', 'rechazada', 'usada'] as const
+
+export type Capability = (typeof CAPABILITIES)[number]
+export type OrderType = (typeof ORDER_TYPES)[number]
+export type OrderStatus = (typeof ORDER_STATUSES)[number]
+
+export type Order = {
+  id: string
+  type: OrderType
+  request: string
+  project: string | null
+  needs: Capability[]
+  status: OrderStatus
+  claimedBy: string | null
+  effectStarted: boolean
+  result: string | null
+  createdAt: string
+}
+
+export type Approval = {
+  id: string
+  orderId: string
+  action: string
+  preview: unknown
+  payloadHash: string
+  status: (typeof APPROVAL_STATUSES)[number]
+}
+
+/** Lectura: sin límites de largo, para no esconder lo que la base ya aceptó. */
+export const orderSchema: z.ZodType<Order> = z.object({
+  id: z.guid(),
+  type: z.enum(ORDER_TYPES),
+  request: z.string(),
+  project: z.string().nullable(),
+  needs: z.array(z.enum(CAPABILITIES)),
+  status: z.enum(ORDER_STATUSES),
+  claimedBy: z.string().nullable(),
+  effectStarted: z.boolean(),
+  result: z.string().nullable(),
+  createdAt: z.iso.datetime({ precision: 3 }),
+})
+
+export const approvalSchema: z.ZodType<Approval> = z.object({
+  id: z.guid(),
+  orderId: z.guid(),
+  action: z.string(),
+  // Sin transformar: lo que se muestra y se firma es exactamente lo que llegó.
+  preview: z.unknown(),
+  payloadHash: z.string(),
+  status: z.enum(APPROVAL_STATUSES),
+})
+
+const storable = (value: string) => !hasUnstorableText(value)
+const text = (max: number) => z.string().trim().min(1).max(max).refine(storable, 'Tiene caracteres que no se pueden guardar')
+
+/** Lo que un equipo manda a `create_order`. Los límites son los de la función SQL. */
+export const newOrderSchema = z.object({
+  id: z.uuid(),
+  type: z.enum(ORDER_TYPES),
+  request: text(4000),
+  project: text(200).nullable(),
+  needs: z.array(z.enum(CAPABILITIES)).refine((needs) => new Set(needs).size === needs.length, 'Capacidades repetidas'),
+  createdAt: z.iso.datetime({ precision: 3 }),
+})
+
+export type NewOrder = z.infer<typeof newOrderSchema>
+
+const NEEDS: Record<OrderType, Capability[]> = {
+  trabajo: ['claude'],
+  documento: ['claude', 'n8n'],
+  correo: ['claude', 'n8n'],
+  evento: ['claude', 'n8n'],
+}
+
+export function createOrder(
+  input: { type: OrderType; request: string; project?: string | null; needs?: Capability[] },
+  { id, createdAt }: { id: string; createdAt: string },
+): NewOrder {
+  const { type, request, project = null, needs = NEEDS[type] } = input
+  return newOrderSchema.parse({ id, type, request, project, needs: [...needs], createdAt })
+}
+
+/** Firma del contenido aprobado. `sha256` llega de fuera: core no usa Node. */
+export function payloadHash(action: string, preview: unknown, sha256: (text: string) => string): string {
+  return sha256(canonical({ action, preview }))
+}

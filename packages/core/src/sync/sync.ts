@@ -1,6 +1,7 @@
 import { canonical } from '../record/canonical.js'
 import { recordEnvelopeSchema, type AnyRec } from '../record/record.js'
 import type { Clock } from '../record/stamp.js'
+import { hasUnstorableText } from '../record/text.js'
 import { RemoteError, type Remote, type RemoteErrorReason } from './remote.js'
 import { stampsOf, type Store } from './store.js'
 
@@ -16,16 +17,15 @@ const STATE_FOR: Record<RemoteErrorReason, SyncState> = {
   otro: 'error',
 }
 
-/** jsonb rechaza el carácter nulo y los sustitutos UTF-16 sueltos. */
-function hasUnstorableText(value: unknown): boolean {
-  if (typeof value === 'string') return value.includes('\u0000') || /\p{Surrogate}/u.test(value)
-  if (typeof value !== 'object' || value === null) return false
-  return Object.entries(value).some(([key, item]) => hasUnstorableText(key) || hasUnstorableText(item))
-}
-
 const sendable = (record: AnyRec) => recordEnvelopeSchema.safeParse(record).success && !hasUnstorableText(record)
 
-export function createSync(store: Store, remote: Remote, clock: Clock): { syncNow(): Promise<SyncState>; state(): SyncState } {
+/** `flush` envía lo que no son registros (la bandeja de órdenes), después de sincronizar estos. */
+export function createSync(
+  store: Store,
+  remote: Remote,
+  clock: Clock,
+  flush?: () => Promise<void>,
+): { syncNow(): Promise<SyncState>; state(): SyncState } {
   let state: SyncState = 'al_dia'
   let running: Promise<SyncState> | null = null
 
@@ -95,6 +95,7 @@ export function createSync(store: Store, remote: Remote, clock: Clock): { syncNo
       await retryAside()
       await push()
       await pull()
+      await flush?.()
       state = 'al_dia'
     } catch (error) {
       state = error instanceof RemoteError ? STATE_FOR[error.reason] : 'error'
