@@ -336,12 +336,21 @@ Todo sale de reglas, sin Claude. El saludo de la mañana es literal: «Buenos d�
 | `correo-borrador`, `evento-crear` (sin invitados), `documento-crear` (Docs, Sheets, Slides) | Libre |
 | `correo-enviar`, `evento-invitar` | Con aprobación |
 
-- [ ] Docker Compose con versión fija de n8n, `127.0.0.1:5678:5678`, volumen propio y clave de cifrado en la carpeta local de Kairo, fuera del repositorio.
-- [ ] Todos los webhooks exigen un token en la cabecera. Los flujos se exportan sin credenciales.
+- [x] Docker Compose con versión fija de n8n, `127.0.0.1:5678:5678`, volumen propio y clave de cifrado en la carpeta local de Kairo, fuera del repositorio.
+- [x] Todos los webhooks exigen un token en la cabecera. Los flujos se exportan sin credenciales.
 - [ ] **Con el usuario:** crear el proyecto de Google Cloud, conectar sus cuentas y pasar la pantalla de consentimiento a «En producción»; en modo de prueba, Google vence el acceso cada 7 días. Documentarlo en `infra/n8n/README.md`.
-- [ ] Los envíos llevan el id de la aprobación; si n8n ya lo procesó, devuelve el resultado anterior sin reenviar.
-- [ ] Pruebas del cliente: n8n apagado, token rechazado, acceso de Google vencido y respuesta con forma inesperada dan cada uno un error distinto y claro.
+- [x] Los envíos llevan el id de la aprobación; si n8n ya lo procesó, devuelve el resultado anterior sin reenviar.
+- [x] Pruebas del cliente: n8n apagado, token rechazado, acceso de Google vencido y respuesta con forma inesperada dan cada uno un error distinto y claro.
 - [ ] Comprobar que `http://<ip-de-la-PC>:5678` no responde desde otro equipo y que sin token devuelve 401 o 403.
+
+**Decidido al construir:**
+
+- Una sola cuenta y una sola credencial de Google («Google de Kairo»). `npm run n8n:setup` prepara todo y se puede repetir sin perder la conexión.
+- Los envíos se anotan en la tabla `kairo_envios` de n8n, sin contenido, y caducan a los 8 segundos (`envio_caducado`). Ante la duda, `envio_incierto`: no se reintenta sin preguntar.
+- Riesgo conocido: si el reloj de Docker se atrasa más de unos 22 segundos, un envío en cola podría salir tarde.
+- Tarea 9: un evento cancelado puede llegar sin fechas; se retira por `id`. `runClaude` quita también `N8N_TOKEN` del entorno.
+- Tarea 11: la firma se calcula del mismo objeto que se pasa a `sendEmail` o `inviteEvent`.
+- Comprobado desde esta PC: sin token, 403, y las direcciones de red no responden. Falta probarlo desde otro equipo.
 
 ### Tarea 9: Calendario y resumen de correos
 

@@ -15,6 +15,7 @@
     "test": "vitest run",
     "test:db": "supabase test db",
     "build": "npm run build -w @kairo/core && npm run build -w @kairo/agent && npm run build -w @kairo/cli",
+    "n8n:setup": "node infra/n8n/setup.mjs",
     "test:e2e": "npm run build --silent && vitest run -c vitest.e2e.config.mjs",
     "kairo": "npm run build --silent && node apps/cli/dist/index.js"
   },

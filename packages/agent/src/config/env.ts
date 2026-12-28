@@ -15,6 +15,13 @@ function safeUrl(value: string): boolean {
   return protocol === 'https:' || (protocol === 'http:' && LOOPBACK.has(hostname))
 }
 
+/** n8n solo se usa en este equipo. */
+function localUrl(value: string): boolean {
+  if (!URL.canParse(value)) return false
+  const { protocol, hostname, username, password } = new URL(value)
+  return (protocol === 'http:' || protocol === 'https:') && LOOPBACK.has(hostname) && !username && !password
+}
+
 function isServiceKey(key: string): boolean {
   if (key.startsWith('sb_secret_')) return true
   const payload = key.split('.')[1]
@@ -31,18 +38,37 @@ const envSchema = z
       (value) => value === undefined || !isServiceKey(value),
       'SUPABASE_PUBLISHABLE_KEY es una clave de servicio. Usa la clave pública.',
     ),
+    N8N_BASE_URL: optional.refine(
+      (value) => value === undefined || localUrl(value),
+      'N8N_BASE_URL debe ser una dirección de este equipo, como http://127.0.0.1:5678.',
+    ),
+    N8N_TOKEN: optional.refine(
+      (value) => value === undefined || /^[\x21-\x7e]+$/.test(value),
+      'N8N_TOKEN no puede tener espacios ni saltos de línea.',
+    ),
   })
   .refine(
     (env) => (env.SUPABASE_URL === undefined) === (env.SUPABASE_PUBLISHABLE_KEY === undefined),
     'Define SUPABASE_URL y SUPABASE_PUBLISHABLE_KEY juntas, o ninguna.',
   )
+  .refine(
+    (env) => (env.N8N_BASE_URL === undefined) === (env.N8N_TOKEN === undefined),
+    'Define N8N_BASE_URL y N8N_TOKEN juntas, o ninguna.',
+  )
 
-export type Env = { supabase: { url: string; key: string } | null }
+export type Env = {
+  supabase: { url: string; key: string } | null
+  n8n: { baseUrl: string; token: string } | null
+}
 
 /** Sin Supabase, Kairo funciona solo en este equipo. */
 export function readEnv(source: Record<string, string | undefined>): Env {
   const parsed = envSchema.safeParse(source)
   if (!parsed.success) throw new Error(parsed.error.issues.map((issue) => issue.message).join(' '))
   const { SUPABASE_URL: url, SUPABASE_PUBLISHABLE_KEY: key } = parsed.data
-  return { supabase: url && key ? { url, key } : null }
+  const { N8N_BASE_URL: baseUrl, N8N_TOKEN: token } = parsed.data
+  return {
+    supabase: url && key ? { url, key } : null,
+    n8n: baseUrl && token ? { baseUrl: baseUrl.replace(/\/+$/, ''), token } : null,
+  }
 }

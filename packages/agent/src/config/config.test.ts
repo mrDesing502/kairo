@@ -9,12 +9,12 @@ const jwt = (role: string) => `x.${Buffer.from(JSON.stringify({ role })).toStrin
 
 describe('readEnv', () => {
   it('sin variables funciona solo en local', () => {
-    expect(readEnv({})).toEqual({ supabase: null })
-    expect(readEnv({ SUPABASE_URL: '', SUPABASE_PUBLISHABLE_KEY: ' ' })).toEqual({ supabase: null })
+    expect(readEnv({})).toEqual({ supabase: null, n8n: null })
+    expect(readEnv({ SUPABASE_URL: '', SUPABASE_PUBLISHABLE_KEY: ' ' })).toEqual({ supabase: null, n8n: null })
   })
 
   it('lee la URL y la clave pública', () => {
-    expect(readEnv({ SUPABASE_URL: URL, SUPABASE_PUBLISHABLE_KEY: KEY })).toEqual({ supabase: { url: URL, key: KEY } })
+    expect(readEnv({ SUPABASE_URL: URL, SUPABASE_PUBLISHABLE_KEY: KEY })).toEqual({ supabase: { url: URL, key: KEY }, n8n: null })
     expect(readEnv({ SUPABASE_URL: 'http://127.0.0.1:54321', SUPABASE_PUBLISHABLE_KEY: jwt('anon') }).supabase).not.toBeNull()
   })
 
@@ -33,6 +33,25 @@ describe('readEnv', () => {
       expect(String(error)).not.toContain('sb_')
       expect(String(error)).not.toContain('eyJ')
     }
+  })
+})
+
+describe('readEnv · n8n', () => {
+  it('lee la dirección de este equipo y el token', () => {
+    expect(readEnv({ N8N_BASE_URL: 'http://127.0.0.1:5678/', N8N_TOKEN: 'abc' }).n8n).toEqual({
+      baseUrl: 'http://127.0.0.1:5678',
+      token: 'abc',
+    })
+  })
+
+  it.each([
+    ['solo la dirección', { N8N_BASE_URL: 'http://127.0.0.1:5678' }],
+    ['solo el token', { N8N_TOKEN: 'secreto-n8n' }],
+    ['otro equipo', { N8N_BASE_URL: 'https://n8n.example.com', N8N_TOKEN: 'secreto-n8n' }],
+    ['red local', { N8N_BASE_URL: 'http://192.168.1.10:5678', N8N_TOKEN: 'secreto-n8n' }],
+    ['token con espacios', { N8N_BASE_URL: 'http://127.0.0.1:5678', N8N_TOKEN: 'secreto n8n' }],
+  ])('rechaza %s sin repetir el token', (_name, env) => {
+    expect(() => readEnv(env)).toThrowError(expect.objectContaining({ message: expect.not.stringContaining('secreto') }))
   })
 })
 
