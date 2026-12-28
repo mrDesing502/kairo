@@ -4,7 +4,9 @@ import {
   payloadHash,
   QueueError,
   RemoteError,
+  wallClock,
   type Approval,
+  type Device,
   type NewOrder,
   type Order,
   type OrderQueue,
@@ -19,6 +21,8 @@ export type OrderQuestion = { kind: 'aprobar'; approvalId: string } | { kind: 'r
 export type OrderReply = { text: string; ask?: OrderQuestion }
 
 type Deps = {
+  /** Este equipo. */
+  device: Device
   outbox: Outbox
   sha256: (text: string) => string
   now: () => Date
@@ -71,7 +75,7 @@ function pick<T>(items: T[], ref: string, idsOf: (item: T) => string[], what: st
   return others.length > 0 ? 'Hay más de una con ese comienzo: escribe más caracteres.' : first
 }
 
-export function createOrderCommands({ outbox, sha256, now, newId, syncLater, remote }: Deps) {
+export function createOrderCommands({ device, outbox, sha256, now, newId, syncLater, remote }: Deps) {
   /** Hace algo en la nube, explicando por qué no se puede. */
   async function online(work: (queue: OrderQueue) => Promise<OrderReply>): Promise<OrderReply> {
     const queue = await remote()
@@ -106,6 +110,18 @@ export function createOrderCommands({ outbox, sha256, now, newId, syncLater, rem
     })
   }
 
+  const cloudLine = (order: Order) => {
+    const waits = order.status === 'en_cola' && order.notBefore ? new Date(order.notBefore) : null
+    return [
+      `  ${short(order.id)}`,
+      order.status,
+      ...(order.device ? [order.device] : []),
+      order.type,
+      oneLine(order.request, 80),
+      ...(waits && waits > now() ? [`espera hasta ${wallClock(waits).time}`] : []),
+    ].join(' · ')
+  }
+
   async function cloudList(): Promise<string> {
     const queue = await remote()
     if (typeof queue === 'string') return `Para ver las órdenes de la nube: ${queue}`
@@ -113,7 +129,7 @@ export function createOrderCommands({ outbox, sha256, now, newId, syncLater, rem
       const [orders, approvals] = [await queue.orders(), await queue.approvals()]
       if (orders.length === 0) return 'No hay órdenes en la nube.'
       const lines = orders.flatMap((order) => [
-        `  ${short(order.id)} · ${order.status} · ${order.type} · ${oneLine(order.request, 80)}`,
+        cloudLine(order),
         ...approvals
           .filter((each) => each.orderId === order.id)
           .map((each) => `      por aprobar: ${oneLine(each.action, 80)}`),
@@ -130,7 +146,7 @@ export function createOrderCommands({ outbox, sha256, now, newId, syncLater, rem
       if (!argument) return { text: USAGE }
       let order: NewOrder
       try {
-        order = createOrder(parseRequest(argument), { id: newId(), createdAt: now().toISOString() })
+        order = createOrder(parseRequest(argument), { id: newId(), createdAt: now().toISOString(), from: device })
       } catch {
         return { text: 'No pude anotar la orden: el pedido va de 1 a 4000 caracteres y el proyecto hasta 200.' }
       }
@@ -172,6 +188,7 @@ export function createOrderCommands({ outbox, sha256, now, newId, syncLater, rem
           `Acción: ${visible(quoted(approval.action))}`,
           'Contenido exacto:',
           ...render(approval.preview, '  '),
+          ...(order?.effectStarted ? ['Ojo: esta orden ya tuvo efectos: revisa que no se repitan.'] : []),
           '¿Aprobar? Escribe «sí»; cualquier otra respuesta la deja pendiente.',
         ].join('\n')
         return { text, ask: { kind: 'aprobar', approvalId: approval.id } }

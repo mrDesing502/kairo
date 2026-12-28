@@ -1,7 +1,15 @@
 import { z } from 'zod'
 import type { Device } from '../tasks/task.js'
 import { reasonFor, RemoteError, type RemoteErrorReason, type RpcClient, type RpcResult } from '../sync/remote.js'
-import { approvalSchema, orderSchema, type Approval, type Capability, type NewOrder, type Order } from './order.js'
+import {
+  APPROVAL_STATUSES,
+  approvalSchema,
+  orderSchema,
+  type Approval,
+  type Capability,
+  type NewOrder,
+  type Order,
+} from './order.js'
 
 /** Por qué la base dijo que no. */
 export type Rejection = 'estado' | 'reserva' | 'aprobacion' | 'no_existe'
@@ -40,10 +48,14 @@ export interface OrderQueue {
   resolveApproval(id: string, approve: boolean): Promise<void>
   useApproval(id: string, claimToken: string, payloadHash: string): Promise<void>
   finish(id: string, claimToken: string, status: 'hecha' | 'fallida', result: string | null): Promise<void>
+  /** Suelta la reserva sin cerrar. Con efectos queda `por_revisar` en vez de volver a la cola. */
+  release(id: string, claimToken: string, delaySeconds: number): Promise<'en_cola' | 'por_revisar'>
   /** Las no terminadas y las últimas terminadas. */
   orders(): Promise<Order[]>
   /** Las aprobaciones pendientes. */
   approvals(): Promise<Approval[]>
+  /** Todas las de una orden, en cualquier estado y en orden de creación. */
+  approvalsFor(orderId: string): Promise<Approval[]>
 }
 
 export type Selection = {
@@ -53,6 +65,8 @@ export type Selection = {
   /** Por `created_at`. */
   ascending: boolean
   limit: number
+  /** Solo las aprobaciones de esta orden. */
+  orderId?: string
 }
 
 /**
@@ -90,6 +104,7 @@ export function createOrderSender(client: RpcClient): Pick<OrderQueue, 'create'>
           p_project: order.project,
           p_needs: order.needs,
           p_created_at: order.createdAt,
+          p_device: order.device,
         }),
       )
     },
@@ -102,11 +117,14 @@ const object = z.record(z.string(), z.unknown())
 function toOrder(row: unknown): Order | null {
   const parsed = object.safeParse(row)
   if (!parsed.success) return null
-  const { claimed_by, effect_started, created_at, ...rest } = parsed.data
+  const { claimed_by, effect_started, created_at, not_before, ...rest } = parsed.data
   const created = new Date(typeof created_at === 'string' ? created_at : NaN)
   if (Number.isNaN(created.getTime())) return null
+  const waits = typeof not_before === 'string' ? new Date(not_before) : null
+  if (waits && Number.isNaN(waits.getTime())) return null
   const order = orderSchema.safeParse({
     ...rest,
+    notBefore: waits ? waits.toISOString() : not_before,
     claimedBy: claimed_by,
     effectStarted: effect_started,
     createdAt: created.toISOString(),
@@ -124,7 +142,7 @@ function toApproval(row: unknown): Approval | null {
 
 const claimRows = z.array(z.looseObject({ claim_token: z.guid() }))
 
-const ORDER_COLUMNS = 'id,type,request,project,needs,status,claimed_by,effect_started,result,created_at'
+const ORDER_COLUMNS = 'id,type,request,project,needs,status,claimed_by,device,not_before,effect_started,result,created_at'
 const APPROVAL_COLUMNS = 'id,order_id,action,preview,payload_hash,status'
 const OPEN = ['en_cola', 'por_confirmar', 'en_curso', 'espera_aprobacion', 'por_revisar']
 const CLOSED = ['hecha', 'fallida', 'cancelada']
@@ -182,6 +200,12 @@ export function createSupabaseQueue(client: QueueClient): OrderQueue {
     async finish(id, claimToken, status, result) {
       await call('finish_order', { p_id: id, p_claim_token: claimToken, p_status: status, p_result: result })
     },
+    async release(id, claimToken, delaySeconds) {
+      const args = { p_id: id, p_claim_token: claimToken, p_delay_seconds: delaySeconds }
+      const status = z.enum(['en_cola', 'por_revisar']).safeParse(await call('release_order', args))
+      if (!status.success) throw new QueueError('otro', 'Respuesta inesperada al devolver')
+      return status.data
+    },
     async orders() {
       const open = await listOrders(OPEN, true, 200)
       return [...open, ...(await listOrders(CLOSED, false, 10))]
@@ -189,6 +213,13 @@ export function createSupabaseQueue(client: QueueClient): OrderQueue {
     async approvals() {
       return rows(
         { table: 'approvals', columns: APPROVAL_COLUMNS, status: ['pendiente'], ascending: true, limit: 100 },
+        toApproval,
+      )
+    },
+    async approvalsFor(orderId) {
+      const status = [...APPROVAL_STATUSES]
+      return rows(
+        { table: 'approvals', columns: APPROVAL_COLUMNS, status, ascending: true, limit: 1000, orderId },
         toApproval,
       )
     },

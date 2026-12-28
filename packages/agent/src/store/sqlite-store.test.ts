@@ -140,6 +140,20 @@ describe('bandeja de órdenes en SQLite', () => {
     expect(await opened.outbox.pending()).toHaveLength(1)
   })
 
+  it('lee una orden anotada antes de que existiera el equipo', async () => {
+    const path = nextPath()
+    const first = store(path)
+    await first.outbox.add(order(1))
+    const raw = new DatabaseSync(path)
+    const { id, type, request, project, needs, createdAt } = order(1)
+    raw.prepare('UPDATE outbox SET json = ? WHERE id = ?').run(
+      JSON.stringify({ id, type, request, project, needs, createdAt }), id,
+    )
+    raw.close()
+    expect(await first.outbox.pending()).toEqual([{ ...order(1), device: null }])
+    expect(await first.outbox.aside()).toEqual([])
+  })
+
   it('una fila dañada se muestra como apartada y no frena las demás', async () => {
     const path = nextPath()
     const first = store(path)

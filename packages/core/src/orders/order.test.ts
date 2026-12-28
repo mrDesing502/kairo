@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { approvalSchema, createOrder, orderSchema, payloadHash } from './order.js'
+import { approvalSchema, createOrder, newOrderSchema, orderSchema, payloadHash } from './order.js'
 
 // core no usa Node: el sha256 llega de fuera. Aquí basta con ver qué texto recibe.
 const sha256 = (text: string) => `sha256(${text})`
@@ -8,12 +8,37 @@ const ids = { id: '10000000-0000-4000-8000-000000000001', createdAt: '2026-12-27
 describe('createOrder', () => {
   it('recorta el pedido y pone las capacidades según el tipo', () => {
     expect(createOrder({ type: 'trabajo', request: '  arregla el fallo  ' }, ids)).toEqual({
-      ...ids, type: 'trabajo', request: 'arregla el fallo', project: null, needs: ['claude'],
+      ...ids, type: 'trabajo', request: 'arregla el fallo', project: null, needs: ['claude'], device: null,
     })
     expect(createOrder({ type: 'correo', request: 'escribe a Ana', project: 'kairo' }, ids)).toMatchObject({
       project: 'kairo', needs: ['claude', 'n8n'],
     })
     expect(createOrder({ type: 'trabajo', request: 'x', needs: ['vault'] }, ids).needs).toEqual(['vault'])
+  })
+
+  it('liga un trabajo al equipo que lo pide; desde el teléfono, a la Mac', () => {
+    const device = (type: 'trabajo' | 'correo', from?: 'pc' | 'mac' | 'telefono', needs?: ('claude' | 'vault')[]) =>
+      createOrder({ type, request: 'x', needs }, { ...ids, from }).device
+    expect(device('trabajo', 'pc')).toBe('pc')
+    expect(device('trabajo', 'mac')).toBe('mac')
+    expect(device('trabajo', 'telefono')).toBe('mac')
+    expect(device('trabajo')).toBeNull()
+    expect(device('correo', 'pc')).toBeNull()
+    expect(device('correo', 'telefono')).toBeNull()
+  })
+
+  it('lo que necesita el vault va siempre a la PC', () => {
+    for (const from of ['pc', 'mac', 'telefono', undefined] as const) {
+      for (const type of ['trabajo', 'documento'] as const) {
+        expect(createOrder({ type, request: 'x', needs: ['claude', 'vault'] }, { ...ids, from }).device).toBe('pc')
+      }
+    }
+  })
+
+  it('una orden anotada antes, sin equipo, se sigue leyendo', () => {
+    const old = { ...ids, type: 'trabajo', request: 'x', project: null, needs: ['claude'] }
+    expect(newOrderSchema.parse(old).device).toBeNull()
+    expect(newOrderSchema.safeParse({ ...old, device: 'nevera' }).success).toBe(false)
   })
 
   it.each([
