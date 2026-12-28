@@ -17,6 +17,7 @@ import {
   type Task,
   type TaskFields,
 } from '@kairo/core'
+import { createFocusCommands } from './focus.js'
 import { createOrderCommands, type OrderQuestion } from './orders.js'
 
 export type Cloud = {
@@ -55,7 +56,10 @@ const HELP = `Escribe lo que necesites, por ejemplo:
   anota pagar la luz mañana
   qué sigue · qué tengo para hoy · mis tareas
   ya terminé pagar la luz
+  pausa el enfoque · termina el enfoque · reanuda el enfoque · día libre
+  dame 5 minutos · necesito YouTube para <motivo>
 Comandos: /entrar /sync /estado /lista /archivar <texto> /ayuda /salir
+Horario: /horario [25/5|50/10] · /enfoque [aceptar]
 Órdenes para que trabajen tus computadoras:
   /pedir [correo:|documento:|evento:] [@proyecto] <texto>
   /ordenes · /aprobar · /rechazar · /cancelar <id> · /confirmar <id>`
@@ -121,6 +125,8 @@ export function createApp({ store, clock, cloud, queue, outbox, sha256, device, 
       return queue
     },
   })
+
+  const focus = createFocusCommands({ store, clock, device, now, newId, syncLater })
 
   async function save(task: Task) {
     await store.saveLocal(asRecord(task))
@@ -221,6 +227,10 @@ export function createApp({ store, clock, cloud, queue, outbox, sha256, device, 
         return { text: await list('todas') }
       case '/archivar':
         return { text: argument ? await choose('archivar', argument) : 'Escribe qué archivar: /archivar <texto>' }
+      case '/horario':
+        return { text: await focus.schedule(argument) }
+      case '/enfoque':
+        return { text: await focus.focus(argument) }
       case '/pedir':
         // Sin partir por espacios: el pedido se guarda como se escribió.
         return ordersReply(await orders.create(line.slice(name.length).trim()))
@@ -254,8 +264,9 @@ export function createApp({ store, clock, cloud, queue, outbox, sha256, device, 
       case 'completar':
         return choose('completar', parsed.query)
       case 'enfoque':
+        return focus.act(parsed.action)
       case 'permiso':
-        return 'Eso todavía no está disponible.'
+        return focus.permit(parsed)
       case 'desconocido':
         if (line.length > 200) return 'Es demasiado largo para una tarea (máximo 200 caracteres).'
         question = { kind: 'guardar', title: line }

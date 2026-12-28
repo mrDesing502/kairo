@@ -267,7 +267,7 @@ type ScheduleConfig = { weekday: Block[]; weekend: Block[]; pomodoro: { focus: n
 type FocusDay = { dayOff: boolean; pausedUntil: string | null; endedAt: string | null; optionalAccepted: boolean }
 DEFAULT_SCHEDULE: ScheduleConfig                       // tablas de la sección 7 del diseño, 50/10
 blocksFor(day: string, config: ScheduleConfig, events: CalendarEvent[], state: FocusDay): Block[]
-focusAt(now: Date, blocks: Block[], state: FocusDay, passes: FocusPass[], device: Device): { blocked: boolean; targets: string[]; until: string | null; block: Block | null }
+focusAt(now: Date, blocks: Block[], state: FocusDay, passes: FocusPass[], device: Device, blockedTargets?): { blocked: boolean; targets: string[]; until: string | null; block: Block | null }
 focusMinutes(logs: FocusLog[], day: string): number    // une intervalos: dos equipos a la vez no cuentan doble
 ```
 
@@ -275,9 +275,13 @@ focusMinutes(logs: FocusLog[], day: string): number    // une intervalos: dos eq
 
 **Reglas nuevas [propuesta]:** durante una reunión no se bloquea nada. Si una reunión parte un bloque, se conservan los trozos de 25 minutos o más.
 
-- [ ] Pruebas de `blocksFor`: un lunes suma 400 minutos de enfoque, 500 con el bloque opcional, y un sábado 200, contando los descansos de 10 minutos aparte; reunión que parte, que cubre un bloque entero o que cruza medianoche; día libre sin bloqueos; cambio a 25/5.
-- [ ] Pruebas de `focusAt`: descanso de 10 minutos sigue bloqueado; bloque 5 solo bloquea si se aceptó; permiso para YouTube libera solo YouTube y vence a los 15 minutos; entrar a las 10:00 cae en el bloque vigente; pausar en un equipo afecta al otro tras sincronizar.
-- [ ] CLI: `/horario`, `/enfoque`, y las órdenes `enfoque` y `permiso`.
+**Decidido al construir:** «pausar» dura 15 minutos. «Terminar» libera el bloque entero (6:30–8:20), no solo su pomodoro, y funciona también durante una pausa o un permiso. `focus:<día>` y `settings:horario` guardan solo los campos cambiados; el resto se completa al leer, para que un equipo sin conexión no pise lo del otro. Una configuración inválida usa el horario por defecto.
+
+**Pendiente:** nadie crea todavía los `FocusLog`; sin ellos, `focusMinutes` da 0. Decidirlo en la tarea 7, antes del cierre del día.
+
+- [x] Pruebas de `blocksFor`: un lunes suma 400 minutos de enfoque, 500 con el bloque opcional, y un sábado 200, contando los descansos de 10 minutos aparte; reunión que parte, que cubre un bloque entero o que cruza medianoche; día libre sin bloqueos; cambio a 25/5.
+- [x] Pruebas de `focusAt`: descanso de 10 minutos sigue bloqueado; bloque 5 solo bloquea si se aceptó; permiso para YouTube libera solo YouTube y vence a los 15 minutos; entrar a las 10:00 cae en el bloque vigente; pausar en un equipo afecta al otro tras sincronizar.
+- [x] CLI: `/horario`, `/enfoque`, y las órdenes `enfoque` y `permiso`.
 
 ### Tarea 7: Rutina diaria, sugerencias y recordatorios
 
