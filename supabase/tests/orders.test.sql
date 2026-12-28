@@ -94,7 +94,7 @@ select ok(has_column_privilege('authenticated', 'public.orders', 'status', 'sele
 
 create temp table fn (sig text);
 insert into fn values
-  ('public.create_order(uuid,text,text,text,text[],timestamptz)'),
+  ('public.create_order(uuid,text,text,text,text[],timestamptz,text)'),
   ('public.claim_order(text,text[])'),
   ('public.confirm_order(uuid)'),
   ('public.cancel_order(uuid)'),

@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { canonical } from '../record/canonical.js'
 import { hasUnstorableText } from '../record/text.js'
+import { DEVICES, type Device } from '../tasks/task.js'
 
 export const CAPABILITIES = ['claude', 'n8n', 'vault'] as const
 export const ORDER_TYPES = ['trabajo', 'documento', 'correo', 'evento'] as const
@@ -21,6 +22,10 @@ export type Order = {
   needs: Capability[]
   status: OrderStatus
   claimedBy: string | null
+  /** El único equipo que puede ejecutarla; `null`, cualquiera. */
+  device: Device | null
+  /** No se entrega antes de este instante (reloj de la base). */
+  notBefore: string | null
   effectStarted: boolean
   result: string | null
   createdAt: string
@@ -44,6 +49,8 @@ export const orderSchema: z.ZodType<Order> = z.object({
   needs: z.array(z.enum(CAPABILITIES)),
   status: z.enum(ORDER_STATUSES),
   claimedBy: z.string().nullable(),
+  device: z.enum(DEVICES).nullable(),
+  notBefore: z.iso.datetime({ precision: 3 }).nullable(),
   effectStarted: z.boolean(),
   result: z.string().nullable(),
   createdAt: z.iso.datetime({ precision: 3 }),
@@ -70,6 +77,8 @@ export const newOrderSchema = z.object({
   project: text(200).nullable(),
   needs: z.array(z.enum(CAPABILITIES)).refine((needs) => new Set(needs).size === needs.length, 'Capacidades repetidas'),
   createdAt: z.iso.datetime({ precision: 3 }),
+  // Con valor por defecto: las órdenes ya anotadas en la bandeja no lo traen.
+  device: z.enum(DEVICES).nullable().default(null),
 })
 
 export type NewOrder = z.infer<typeof newOrderSchema>
@@ -81,12 +90,21 @@ const NEEDS: Record<OrderType, Capability[]> = {
   evento: ['claude', 'n8n'],
 }
 
+/** El vault solo existe en la PC. El trabajo se hace donde se pide, y lo pedido desde el teléfono, en la Mac. */
+function deviceFor(type: OrderType, needs: Capability[], from: Device | undefined): Device | null {
+  if (needs.includes('vault')) return 'pc'
+  if (type !== 'trabajo' || from === undefined) return null
+  return from === 'telefono' ? 'mac' : from
+}
+
 export function createOrder(
   input: { type: OrderType; request: string; project?: string | null; needs?: Capability[] },
-  { id, createdAt }: { id: string; createdAt: string },
+  /** `from`: el equipo desde el que se pide. */
+  { id, createdAt, from }: { id: string; createdAt: string; from?: Device },
 ): NewOrder {
   const { type, request, project = null, needs = NEEDS[type] } = input
-  return newOrderSchema.parse({ id, type, request, project, needs: [...needs], createdAt })
+  const device = deviceFor(type, needs, from)
+  return newOrderSchema.parse({ id, type, request, project, needs: [...needs], createdAt, device })
 }
 
 /** Firma del contenido aprobado. `sha256` llega de fuera: core no usa Node. */

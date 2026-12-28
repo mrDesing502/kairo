@@ -431,11 +431,33 @@ Se resuelve la ruta real antes de decidir y se niega por defecto. Siempre exclui
 3. Ejecutar un comando, hacer commit o push siempre pide aprobación con el comando y la carpeta exactos. Lo ejecuta Kairo, sin intérprete de consola.
 4. Todo efecto aprobado pasa por `use_approval` con el hash del contenido **antes** de ejecutarse.
 
+**Decidido el 2026-12-28 con el usuario:**
+
+- Las aprobaciones, también las notas del vault, se pueden dar desde cualquier equipo. La Mac es el equipo principal para programar. El texto de la nota sube a Supabase antes del «sí»; la nota la escribe la PC, donde vive el vault.
+- Se hace en tres partes, cada una con su rama y su PR: **11a** cola y ejecutor, **11b** trabajo en proyectos, **11c** Google y vault.
+
+**Parte 11a, cola y ejecutor:**
+
+- [x] Una orden puede quedar ligada a un equipo. Pedir una aprobación la liga al que preparó el trabajo; aprobarla desde otro no cambia quién la ejecuta.
+- [x] Una orden `trabajo` creada en la PC o la Mac se ejecuta en ese equipo; desde el teléfono, en la Mac.
+- [x] `release_order` devuelve la orden a la cola con espera; si ya hubo efectos, queda `por_revisar`.
+- [x] `finish_order` se puede repetir con la misma ficha y el mismo resultado.
+
+**Para 11b y 11c, contrato del ejecutor:**
+
+- `withApproval` es el único camino a un efecto y entrega el contenido firmado: el efecto usa solo ese. Conviene un registro fijo de efectos por `action`; Claude nunca aporta la función.
+- Dentro de un efecto no se llama a `withApproval` ni a `requestApproval`. Las aprobaciones `usada` se saltan.
+- Al abortarse `signal` hay que matar lo que se haya lanzado: a los 10 segundos el ejecutor sigue con otra orden. Cada orden dura como mucho 60 minutos.
+- Si Claude llega a su límite después de un efecto, la orden queda `por_revisar`; sin efectos, se reintenta con `delaySeconds: 1800`.
+- El ejecutor todavía no arranca desde la CLI.
+
+**Partes 11b y 11c:**
+
 - [ ] Una única función arma `roots`, `exclude` y `readOnly` desde los apuntes del equipo, y el hook no llama a `checkPath` directamente. Prueba: con el vault dentro de una carpeta aprobada, `Write` queda negado.
 - [ ] Al aplicar una nota `crear`, se abre con `wx` para no pisar una que apareció durante la espera.
 - [ ] Pruebas: una orden que intenta leer `C:\Windows` o un `.env` queda rechazada y anotada; cambiar el destinatario tras aprobar invalida el envío; rechazar no deja cambios en el proyecto.
 - [ ] Pruebas: si el proyecto cambió mientras se esperaba la aprobación y el diff ya no aplica, avisa y no toca nada.
-- [ ] Pruebas de corte: matar el proceso antes del efecto la devuelve a la cola; matarlo después la deja en `por_revisar` y no reenvía.
+- [x] Pruebas de corte: matar el proceso antes del efecto la devuelve a la cola; matarlo después la deja en `por_revisar` y no reenvía.
 - [ ] Prueba: con Claude en su límite, la orden vuelve a la cola y se reintenta a los 30 minutos; las tareas siguen funcionando.
 - [ ] Prueba real en un repositorio de juguete: `/pedir`, ver el diff, `/aprobar` y encontrar el cambio aplicado.
 

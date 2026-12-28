@@ -63,7 +63,7 @@ select is(
 select functions_are('public', array['push_records', 'pull_records',
   -- Cola de órdenes (orders.test.sql comprueba sus permisos).
   'create_order', 'claim_order', 'confirm_order', 'cancel_order', 'renew_order', 'request_approval',
-  'resolve_approval', 'use_approval', 'finish_order', 'requeue_expired',
+  'resolve_approval', 'use_approval', 'finish_order', 'release_order', 'requeue_expired',
   -- Rutina diaria (daily.test.sql).
   'claim_daily'], 'no hay funciones auxiliares expuestas');
 

@@ -105,6 +105,7 @@ const row = {
   user_id: id(9), id: id(1), type: 'trabajo', request: 'x', project: null, needs: ['claude'], status: 'en_curso',
   claimed_by: 'pc', claim_token: id(2), lease_until: '2026-12-27T16:02:00+00:00', effect_started: false,
   result: null, created_at: '2026-12-27T16:00:00.123456+00:00', queued_at: '2026-12-27T16:00:00+00:00',
+  device: null, not_before: null,
 }
 
 describe('createSupabaseQueue', () => {
@@ -115,6 +116,7 @@ describe('createSupabaseQueue', () => {
       order: {
         id: id(1), type: 'trabajo', request: 'x', project: null, needs: ['claude'], status: 'en_curso',
         claimedBy: 'pc', effectStarted: false, result: null, createdAt: '2026-12-27T16:00:00.123Z',
+        device: null, notBefore: null,
       },
     })
     expect(calls).toEqual([{ fn: 'claim_order', args: { p_device: 'pc', p_capabilities: ['claude'] } }])
@@ -162,6 +164,37 @@ describe('createSupabaseQueue', () => {
     expect(await createSupabaseQueue(fakeClient({ data: true }).client).cancel(id(1))).toBe(true)
     expect(await createSupabaseQueue(fakeClient({ data: false }).client).cancel(id(1))).toBe(false)
     await expect(createSupabaseQueue(fakeClient({ data: null }).client).cancel(id(1))).rejects.toThrow(QueueError)
+  })
+
+  it('lee el equipo y la espera', async () => {
+    const waiting = { ...row, status: 'en_cola', device: 'mac', not_before: '2026-12-27T16:30:00.5+00:00' }
+    const [order] = await createSupabaseQueue(fakeClient({}, { orders: [waiting] }).client).orders()
+    expect(order).toMatchObject({ device: 'mac', notBefore: '2026-12-27T16:30:00.500Z' })
+  })
+
+  it('manda el equipo al crear', async () => {
+    const { client, calls } = fakeClient({})
+    await createSupabaseQueue(client).create(
+      createOrder({ type: 'trabajo', request: 'x' }, { id: id(1), createdAt: '2026-12-27T16:00:00.000Z', from: 'telefono' }),
+    )
+    expect(calls[0]?.args).toMatchObject({ p_device: 'mac' })
+  })
+
+  it('release devuelve el estado y rechaza otra respuesta', async () => {
+    const { client, calls } = fakeClient({ data: 'en_cola' })
+    expect(await createSupabaseQueue(client).release(id(1), id(2), 1800)).toBe('en_cola')
+    expect(calls).toEqual([{ fn: 'release_order', args: { p_id: id(1), p_claim_token: id(2), p_delay_seconds: 1800 } }])
+    expect(await createSupabaseQueue(fakeClient({ data: 'por_revisar' }).client).release(id(1), id(2), 0)).toBe('por_revisar')
+    await expect(createSupabaseQueue(fakeClient({ data: null }).client).release(id(1), id(2), 0)).rejects.toThrow(QueueError)
+  })
+
+  it('approvalsFor pide todas las de una orden, en orden de creación', async () => {
+    const used = { id: id(3), order_id: id(1), action: 'a', preview: {}, payload_hash: 'a'.repeat(64), status: 'usada' }
+    const { client, selected } = fakeClient({}, { approvals: [used] })
+    expect(await createSupabaseQueue(client).approvalsFor(id(1))).toMatchObject([{ id: id(3), status: 'usada' }])
+    expect(selected).toMatchObject([{
+      table: 'approvals', orderId: id(1), ascending: true, status: ['pendiente', 'aprobada', 'rechazada', 'usada'],
+    }])
   })
 
   it('cada operación llama a su función', async () => {

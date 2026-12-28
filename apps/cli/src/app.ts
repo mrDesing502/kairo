@@ -135,6 +135,7 @@ export function createApp(deps: AppDeps) {
   }
 
   const orders = createOrderCommands({
+    device,
     outbox,
     sha256,
     now,
