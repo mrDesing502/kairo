@@ -14,7 +14,9 @@
     "typecheck": "npm run typecheck --workspaces --if-present",
     "test": "vitest run",
     "test:db": "supabase test db",
-    "build": "npm run build --workspaces --if-present"
+    "build": "npm run build -w @kairo/core && npm run build -w @kairo/agent && npm run build -w @kairo/cli",
+    "test:e2e": "npm run build --silent && vitest run -c vitest.e2e.config.mjs",
+    "kairo": "npm run build --silent && node apps/cli/dist/index.js"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

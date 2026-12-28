@@ -7,6 +7,10 @@
     ".": {
       "types": "./src/index.ts",
       "default": "./dist/index.js"
+    },
+    "./store-contract": {
+      "types": "./src/sync/store-contract.ts",
+      "default": "./dist/sync/store-contract.js"
     }
   },
   "scripts": {

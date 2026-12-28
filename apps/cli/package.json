@@ -1,0 +1,16 @@
+{
+  "name": "@kairo/cli",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.build.json"
+  },
+  "dependencies": {
+    "@kairo/agent": "0.0.0",
+    "@kairo/core": "0.0.0",
+    "@supabase/supabase-js": "^2.121.0",
+    "zod": "^4.6.7"
+  }
+}

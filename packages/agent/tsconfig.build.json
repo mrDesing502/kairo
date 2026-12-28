@@ -1,0 +1,12 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "rootDir": "src",
+    "outDir": "dist",
+    "declaration": true,
+    "sourceMap": true,
+    "paths": { "@kairo/core": ["../core/dist/index.d.ts"] }
+  },
+  "exclude": ["src/**/*.test.ts"]
+}
