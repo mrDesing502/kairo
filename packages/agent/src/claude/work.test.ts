@@ -2,7 +2,7 @@ import type { Approval, Order } from '@kairo/core'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
-  existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync,
+  existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, relative } from 'node:path'
@@ -549,6 +549,61 @@ describe('filtros del repositorio', () => {
     expect(claude.seen).toEqual([])
     expect(existsSync(mark)).toBe(false)
     expect(read('a.txt')).toBe('a\n')
+  })
+})
+
+describe('datos de git en otro sitio', () => {
+  /** El proyecto queda con un `.git` que apunta a un repositorio fuera de las carpetas aprobadas. */
+  const moveGitOutside = () => {
+    const outside = join(base, 'privado')
+    renameSync(join(project, '.git'), outside)
+    put(project, '.git', `gitdir: ${outside.replaceAll('\\', '/')}\n`)
+  }
+
+  it('Claude no llega a ver un repositorio que no se aprobó', async () => {
+    createRepo({ 'a.txt': 'a\n' })
+    moveGitOutside()
+    const { outcome, preview, claude } = await propose((hands) => void hands.write('a.txt', 'b\n'))
+    expect(claude.seen).toEqual([])
+    expect(preview).toBeUndefined()
+    expect(failed(outcome)).toMatch(/fuera/)
+    expect(copies()).toEqual([])
+  })
+
+  it('tampoco si solo los objetos son un enlace hacia otro repositorio', async () => {
+    createRepo({ 'a.txt': 'a\n' })
+    const outside = join(base, 'privado')
+    renameSync(join(project, '.git', 'objects'), outside)
+    symlinkSync(outside, join(project, '.git', 'objects'), 'junction')
+    const { outcome, claude } = await propose((hands) => void hands.write('a.txt', 'b\n'))
+    expect(claude.seen).toEqual([])
+    expect(failed(outcome)).toMatch(/fuera/)
+  })
+
+  it('si pasa durante la espera, no se aplica', async () => {
+    createRepo({ 'a.txt': 'a\n' })
+    const { preview } = await propose((hands) => void hands.write('a.txt', 'b\n'))
+    moveGitOutside()
+    const { outcome, used } = await apply(preview)
+    expect(failed(outcome)).toMatch(/fuera/)
+    expect(used).toEqual([])
+    expect(read('a.txt')).toBe('a\n')
+  })
+
+  it('un worktree de un repositorio aprobado y uno superficial siguen valiendo', async () => {
+    createRepo({ 'a.txt': 'a\n' })
+    const origin = join(projects, 'origen')
+    renameSync(project, origin)
+    git(origin, 'worktree', 'add', '-q', '-b', 'feature/w', project)
+    const first = await propose((hands) => void hands.write('a.txt', 'b\n'))
+    expect((await apply(first.preview)).outcome).toMatchObject({ status: 'hecha' })
+
+    put(origin, 'c.txt', 'c\n')
+    git(origin, 'add', '-A')
+    git(origin, 'commit', '-q', '-m', 'dos')
+    git(projects, 'clone', '-q', '--depth', '1', `file://${origin.replaceAll('\\', '/').replace(/^(?!\/)/, '/')}`, 'corto')
+    const second = await propose((hands) => void hands.write('a.txt', 'b\n'), { project: 'corto' })
+    expect(second.outcome).toEqual({ kind: 'espera_aprobacion' })
   })
 })
 
