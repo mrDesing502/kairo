@@ -25,6 +25,7 @@ import { describeTask } from './format.js'
 import { createFocusCommands } from './focus.js'
 import { createOrderCommands, type OrderQuestion } from './orders.js'
 import { createRoutineCommands, type RoutineQuestion, type RoutineReply } from './routine.js'
+import type { WorkControl } from './work.js'
 
 export type Cloud = {
   /** `null` si entró; si no, el motivo para mostrar. */
@@ -54,6 +55,8 @@ export type AppDeps = {
   history?: History
   /** La carpeta de datos en uso: nunca se aprueba ni se lee. */
   dataFolder?: string
+  /** El ejecutor de este equipo; sin él, no toma órdenes. */
+  work?: WorkControl
   /** Solo con la hora simulada (`--ahora`): adelanta el reloj. */
   simulation?: { advance(ms: number): void }
 }
@@ -85,6 +88,8 @@ Rutina: /iniciar-dia · /prioridades · /cierre
   /sugerencias [leer <archivo> [@proyecto] | aceptar <n> | descartar <n>]
 Órdenes para que trabajen tus computadoras:
   /pedir [correo:|documento:|evento:] [@proyecto] <texto>
+    Claude trabaja en @proyecto: una carpeta aprobada con git
+  /trabajo [pausar | seguir]
   /ordenes · /aprobar · /rechazar · /cancelar <id> · /confirmar <id>
 Permisos de este equipo:
   /carpetas [agregar <ruta> | quitar <n>] · /vault [usar <ruta> | quitar]
@@ -108,7 +113,7 @@ const printable = (text: string) => text.replace(/[^\P{Cc}\n]/gu, ' ')
 
 export function createApp(deps: AppDeps) {
   const { store, local, clock, cloud, queue, google = null, outbox, sha256, device, now, newId, baseDir = '', simulation } = deps
-  const { history, dataFolder } = deps
+  const { history, dataFolder, work } = deps
   let question: Question | null = null
   let signedIn = false
   let background: Promise<unknown> = Promise.resolve()
@@ -176,7 +181,17 @@ export function createApp(deps: AppDeps) {
   async function beat(): Promise<string[]> {
     await focus.track()
     // Con la contraseña a medio escribir no se muestra nada: queda para el tic siguiente.
-    return question?.kind === 'clave' ? [] : routine.reminders()
+    if (question?.kind === 'clave') return []
+    return [...(work?.notices() ?? []), ...(await routine.reminders())]
+  }
+
+  async function workCommand(argument: string): Promise<string> {
+    if (!work) return 'Este equipo no ejecuta órdenes ahora (teléfono, sin nube, --sin-trabajo o --ahora).'
+    const verb = argument.toLowerCase()
+    if (verb === 'pausar') await work.pause()
+    else if (verb === 'seguir') work.resume()
+    else if (verb !== '') return 'Usa /trabajo, /trabajo pausar o /trabajo seguir.'
+    return work.status()
   }
 
   /** Adelanta la hora simulada minuto a minuto, con sus tics, para que nada se salte. */
@@ -325,6 +340,8 @@ export function createApp(deps: AppDeps) {
         return { text: access.history(argument) }
       case '/ahora':
         return { text: await jump(argument) }
+      case '/trabajo':
+        return { text: await workCommand(argument) }
       case '/pedir':
         // Sin partir por espacios: el pedido se guarda como se escribió.
         return ordersReply(await orders.create(line.slice(name.length).trim()))
@@ -375,8 +392,13 @@ export function createApp(deps: AppDeps) {
     if (pending.kind === 'clave') {
       const failure = await cloud?.signIn(pending.email, raw)
       signedIn = failure === null
-      if (!cloud || !signedIn) return { text: failure ?? NO_CLOUD }
-      return { text: `Entraste. ${STATE_TEXT[await cloud.syncNow()]}` }
+      if (!cloud || !signedIn) {
+        await work?.stop()
+        return { text: failure ?? NO_CLOUD }
+      }
+      const state = await cloud.syncNow()
+      work?.start()
+      return { text: `Entraste. ${STATE_TEXT[state]}` }
     }
     if (line.startsWith('/')) return null
     switch (pending.kind) {
@@ -451,6 +473,8 @@ export function createApp(deps: AppDeps) {
     tick: async (): Promise<string> => (busy > 0 ? '' : exclusive(async () => printable((await beat()).join('\n')))),
     /** Cierra el enfoque abierto y espera la sincronización que esté en curso. */
     async close(): Promise<void> {
+      // Antes de cerrar la sesión y el almacén.
+      await work?.stop()
       await exclusive(() => focus.finish())
       await background
     },

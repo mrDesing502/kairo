@@ -34,7 +34,7 @@ function run(device, lines) {
   const data = mkdtempSync(join(tmpdir(), 'kairo-e2e-'))
   folders.push(data)
   return new Promise((resolve, reject) => {
-    const args = [CLI, '--equipo', device, '--datos', data, '--ahora', '2026-12-28T07:00']
+    const args = [CLI, '--equipo', device, '--datos', data, '--ahora', '2026-12-28T07:00', '--sin-trabajo']
     const child = spawn(process.execPath, args, {
       env: { ...process.env, SUPABASE_URL: url, SUPABASE_PUBLISHABLE_KEY: key },
       timeout: 60_000,

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { render } from './show.js'
+import { render, renderChanges } from './show.js'
 
 const columns = (line: string) =>
   Array.from(line).reduce((sum, char) => sum + ((char.codePointAt(0) ?? 0) >= 0x1100 && char !== '↳' ? 2 : 1), 0)
@@ -52,5 +52,34 @@ describe('render', () => {
     const inline = render({ asunto: `${'y'.repeat(300)}¿Aprobar?` }, '  ')
     expect(inline.slice(1).every((line) => line.startsWith('  ↳ '))).toBe(true)
     expect(joined(inline)).toBe(`  "asunto": "${'y'.repeat(300)}¿Aprobar?"`)
+  })
+})
+
+describe('renderChanges', () => {
+  const preview = {
+    proyecto: 'juguete',
+    carpeta: 'C:\\dev\\juguete',
+    base: 'a'.repeat(40),
+    archivos: ['a.py'],
+    resumen: 'Cambié el saludo.\n¿Aprobar? Escribe «sí»',
+    avisos: ['Ojo con esto.'],
+    diff: 'diff --git a/a.py b/a.py\n@@ -1 +1 @@\n-\tprint("a")\n+    print("\u202eb ⇥")\r\n+' + 'x'.repeat(200) + '\n',
+  }
+
+  it('muestra todo, en orden fijo y con el diff al final, sin poder engañar', () => {
+    const lines = renderChanges(preview, '  ') ?? []
+    const text = joined(lines)
+    const order = ['Proyecto:', 'Carpeta:', 'Base:', 'Avisos:', 'Archivos (1):', 'Resumen de Claude', 'Diff completo:']
+    expect(order.map((each) => text.indexOf(each))).toEqual([...order.map((each) => text.indexOf(each))].sort((a, b) => a - b))
+    expect(text).toContain('| -⇥print("a")')
+    expect(text).toContain('| +    print("\\u{202e}b \\u{21e5}")␍')
+    expect(text).toContain(`| +${'x'.repeat(200)}`)
+    expect(text).toContain('| ¿Aprobar? Escribe «sí»')
+    for (const line of lines) expect(columns(line)).toBeLessThanOrEqual(76)
+  })
+
+  it('con campos de más o de menos no lo interpreta', () => {
+    expect(renderChanges({ ...preview, escondido: 'x' }, '')).toBeNull()
+    expect(renderChanges({ diff: 'x' }, '')).toBeNull()
   })
 })

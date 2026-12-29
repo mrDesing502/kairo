@@ -448,18 +448,43 @@ Se resuelve la ruta real antes de decidir y se niega por defecto. Siempre exclui
 - `withApproval` es el único camino a un efecto y entrega el contenido firmado: el efecto usa solo ese. Conviene un registro fijo de efectos por `action`; Claude nunca aporta la función.
 - Dentro de un efecto no se llama a `withApproval` ni a `requestApproval`. Las aprobaciones `usada` se saltan.
 - Al abortarse `signal` hay que matar lo que se haya lanzado: a los 10 segundos el ejecutor sigue con otra orden. Cada orden dura como mucho 60 minutos.
+- Excepción: el `git apply` que aplica un cambio aprobado no recibe `signal`, porque cortarlo a medias puede dejar archivos ausentes. No empieza si ya se abortó; si empezó, termina aunque se pause, se salga o se pierda la reserva (la orden puede quedar `por_revisar` con el cambio ya puesto).
 - Si Claude llega a su límite después de un efecto, la orden queda `por_revisar`; sin efectos, se reintenta con `delaySeconds: 1800`.
-- El ejecutor todavía no arranca desde la CLI.
+
+**Decidido al construir 11b:**
+
+- En vez de un worktree, un clon compartido (`git clone --shared`) con checkout desprendido del `HEAD`, en `<temporal>/kairo-trabajo`: no escribe nada en el `.git` del proyecto ni hereda su configuración local, sus filtros ni sus hooks. Se borra antes de pedir la aprobación; las que queden de un corte se barren al arrancar.
+- 11b cubre solo proyectos con git (la raíz de un repositorio con al menos un commit). `order.project` es el nombre de una carpeta aprobada o de una subcarpeta directa.
+- Claude tiene `Read`, `Edit`, `Write` y `buscar`; corre en una carpeta vacía y el hook le cambia cada ruta por la real. El pedido y los correos viajan sin «@»: Claude Code adjunta `@ruta` por su cuenta, sin pasar por el hook.
+- Se rechazan binarios, lo que no sea UTF-8, enlaces, submódulos, cambios de permisos, archivos con filtro de git y vistas previas de más de 512 KB.
+- La CLI arranca el ejecutor al entrar (PC y Mac); `/trabajo pausar|seguir`, y `--sin-trabajo` lo apaga.
+
+- Antes de tocar un proyecto se rechazan los filtros `clean`, `smudge` o `process` definidos por el propio repositorio (también vía `include.path`): ejecutarían un programa. Consecuencia: un repositorio con `git lfs install --local` no se admite.
+- Cada propuesta se anota en el equipo (orden y firma). Solo se aplica lo que este equipo propuso: la firma de la aprobación no lleva clave.
+
+- Hace falta git 2.45 o posterior: con uno anterior la orden termina `fallida` y lo dice.
+
+**Límites conocidos de 11b:**
+
+- Si un archivo cambia durante la espera y tiene bloques repetidos, `git apply` puede colocar un bloque desplazado sin avisar.
+- Cerrar la ventana de la terminal o matar el proceso mientras se aplica puede cortar `git apply` a medias.
+
+**Pendiente para la tarea 12:** que `resolve_approval` reciba `p_hash` y la base compare la firma al aprobar. Hoy la CLI relee la aprobación justo antes, lo que deja una ventana mínima.
+
+**Parte 11b-2, pendiente:** carpetas sin git, ejecutar comandos, commit y push.
+
+**Pendiente para 11c:** `leer_vault`, `crear_borrador`, `crear_evento`, `crear_documento`, `pedir_aprobacion` y las notas del vault.
 
 **Partes 11b y 11c:**
 
-- [ ] Una única función arma `roots`, `exclude` y `readOnly` desde los apuntes del equipo, y el hook no llama a `checkPath` directamente. Prueba: con el vault dentro de una carpeta aprobada, `Write` queda negado.
+- [x] Una única función arma `roots`, `exclude` y `readOnly` desde los apuntes del equipo, y el hook no llama a `checkPath` directamente. Prueba: con el vault dentro de una carpeta aprobada, `Write` queda negado.
 - [ ] Al aplicar una nota `crear`, se abre con `wx` para no pisar una que apareció durante la espera.
-- [ ] Pruebas: una orden que intenta leer `C:\Windows` o un `.env` queda rechazada y anotada; cambiar el destinatario tras aprobar invalida el envío; rechazar no deja cambios en el proyecto.
-- [ ] Pruebas: si el proyecto cambió mientras se esperaba la aprobación y el diff ya no aplica, avisa y no toca nada.
+- [x] Pruebas (11b): una orden que intenta leer `C:\Windows` o un `.env` queda rechazada y anotada; rechazar no deja cambios en el proyecto.
+- [ ] Pruebas (11c): cambiar el destinatario tras aprobar invalida el envío.
+- [x] Pruebas: si el proyecto cambió mientras se esperaba la aprobación y el diff ya no aplica, avisa y no toca nada.
 - [x] Pruebas de corte: matar el proceso antes del efecto la devuelve a la cola; matarlo después la deja en `por_revisar` y no reenvía.
-- [ ] Prueba: con Claude en su límite, la orden vuelve a la cola y se reintenta a los 30 minutos; las tareas siguen funcionando.
-- [ ] Prueba real en un repositorio de juguete: `/pedir`, ver el diff, `/aprobar` y encontrar el cambio aplicado.
+- [x] Prueba: con Claude en su límite, la orden vuelve a la cola y se reintenta a los 30 minutos; las tareas siguen funcionando.
+- [x] Prueba real en un repositorio de juguete (PC, Supabase local, 2026-12-28): `/pedir`, ver el diff, `/aprobar` y encontrar el cambio aplicado.
 
 ### Tarea 12: Revisión final y entrega al frontend
 

@@ -1,4 +1,12 @@
-import { createN8nClient, createSqliteStore, dataDir, readEnv, runClaude } from '@kairo/agent'
+import {
+  createN8nClient,
+  createProjectWork,
+  createSqliteStore,
+  createWorker,
+  dataDir,
+  readEnv,
+  runClaude,
+} from '@kairo/agent'
 import { createClock, createSupabaseQueue, DEVICES, type OrderQueue } from '@kairo/core'
 import { createClient } from '@supabase/supabase-js'
 import { createHash, randomUUID } from 'node:crypto'
@@ -13,6 +21,7 @@ import { createApp, type Reply } from './app.js'
 import { createCloud } from './cloud.js'
 import { queueClient } from './queue-client.js'
 import { createSimulatedClock, isLocalUrl, parseSimulatedStart } from './time.js'
+import { createWorkControl, type WorkControl } from './work.js'
 
 const TIMEOUT_MS = 15_000
 const TICK_MS = 30_000
@@ -21,6 +30,7 @@ const argsSchema = z.object({
   equipo: z.enum(DEVICES, `--equipo debe ser ${DEVICES.join(', ')}.`).default(process.platform === 'darwin' ? 'mac' : 'pc'),
   datos: z.string().min(1).optional(),
   ahora: z.string().optional(),
+  'sin-trabajo': z.boolean().default(false),
 })
 
 const fetchWithTimeout: typeof fetch = (input, init) => {
@@ -33,10 +43,17 @@ const sha256 = (text: string) => createHash('sha256').update(text).digest('hex')
 const describe = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
 async function main() {
-  const { values } = parseArgs({ options: { equipo: { type: 'string' }, datos: { type: 'string' }, ahora: { type: 'string' } } })
+  const { values } = parseArgs({
+    options: {
+      equipo: { type: 'string' },
+      datos: { type: 'string' },
+      ahora: { type: 'string' },
+      'sin-trabajo': { type: 'boolean' },
+    },
+  })
   const args = argsSchema.safeParse(values)
   if (!args.success) throw new Error(args.error.issues.map((issue) => issue.message).join(' '))
-  const { equipo: device, datos, ahora } = args.data
+  const { equipo: device, datos, ahora, 'sin-trabajo': withoutWork } = args.data
   // La hora simulada no debe tocar la lista ni la nube de verdad.
   if (ahora !== undefined && !datos) throw new Error('--ahora necesita --datos <carpeta> para no tocar los datos reales.')
   const simulation = ahora === undefined ? undefined : createSimulatedClock(parseSimulatedStart(ahora))
@@ -64,10 +81,33 @@ async function main() {
   }
   // Con la hora simulada no se leen los correos ni se llama a Claude de verdad.
   const google = env.n8n && !simulation ? { n8n: createN8nClient(env.n8n), run: runClaude } : null
+  // El ejecutor: solo en una computadora con cola, y nunca con la hora simulada.
+  let work: WorkControl | undefined
+  if (queue && !withoutWork && !simulation && device !== 'telefono') {
+    const orders = queue
+    const project = createProjectWork({ local: store.local, dataFolder: folder, history: store.history, sha256, run: runClaude })
+    work = createWorkControl({
+      sweep: project.sweep,
+      build: (note) =>
+        createWorker({
+          queue: orders,
+          device,
+          capabilities: ['claude'],
+          execute: project.execute,
+          sha256,
+          history: {
+            add(entry) {
+              store.history.add(entry)
+              note(entry)
+            },
+          },
+        }),
+    })
+  }
   const app = createApp({
     store, local: store.local, clock, cloud, queue, google, outbox: store.outbox, sha256, device, newId: randomUUID,
     now: simulation?.now ?? (() => new Date()), baseDir: process.env.INIT_CWD, simulation,
-    history: store.history, dataFolder: folder,
+    history: store.history, dataFolder: folder, work,
   })
 
   const terminal = process.stdin.isTTY === true

@@ -46,8 +46,10 @@ function promptFor(emails: Email[]): string {
     fecha: email.date,
     texto: email.text,
   }))
-  // `<` escapado: ningún correo puede cerrar el bloque de datos.
-  return `<correos>\n${JSON.stringify(data).replaceAll('<', '\\u003c')}\n</correos>`
+  // `<` escapado: ningún correo puede cerrar el bloque de datos. Y sin «@»: Claude Code adjunta por su
+  // cuenta los archivos que se citan así, aunque no tenga herramientas.
+  const json = JSON.stringify(data).replaceAll('<', '\\u003c').replaceAll('@', '\\u0040')
+  return `<correos>\n${json}\n</correos>`
 }
 
 type Options = { signal?: AbortSignal; now?: () => Date }

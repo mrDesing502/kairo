@@ -1,0 +1,568 @@
+import type { Approval, Order } from '@kairo/core'
+import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import {
+  existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join, relative } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import type { Job, Outcome } from '../worker/worker.js'
+import type { HistoryEntry } from '../store/history.js'
+import { rememberProposal } from '../project/proposals.js'
+import type { ClaudeOptions, ClaudeResult } from './runner.js'
+import { createProjectWork } from './work.js'
+
+let base: string
+let projects: string
+let project: string
+let temp: string
+let gitEnv: Record<string, string>
+let values: Map<string, string>
+let history: HistoryEntry[]
+
+const sha256 = (text: string) => createHash('sha256').update(text).digest('hex')
+
+const local = { get: async (key: string) => values.get(key) ?? null, set: async (key: string, value: string) => void values.set(key, value) }
+
+const git = (dir: string, ...args: string[]) =>
+  execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8', env: { ...process.env, ...gitEnv } })
+
+function put(root: string, path: string, content: string | Uint8Array) {
+  const full = join(root, path)
+  mkdirSync(dirname(full), { recursive: true })
+  writeFileSync(full, content)
+}
+const read = (path: string) => readFileSync(join(project, path), 'utf8')
+
+function configure(autocrlf: boolean) {
+  writeFileSync(gitEnv.GIT_CONFIG_GLOBAL ?? '', `[user]\n name = Prueba\n email = p@example.com\n[core]\n autocrlf = ${autocrlf}\n`)
+}
+
+function createRepo(files: Record<string, string>) {
+  mkdirSync(project, { recursive: true })
+  git(project, 'init', '-q', '-b', 'main')
+  for (const [path, content] of Object.entries(files)) put(project, path, content)
+  git(project, 'add', '-A')
+  git(project, 'commit', '-q', '-m', 'inicio')
+}
+
+beforeEach(() => {
+  base = realpathSync.native(mkdtempSync(join(tmpdir(), 'kairo-obra-')))
+  projects = join(base, 'proyectos')
+  project = join(projects, 'juguete')
+  temp = join(base, 'temporal')
+  mkdirSync(temp, { recursive: true })
+  mkdirSync(projects, { recursive: true })
+  gitEnv = { GIT_CONFIG_GLOBAL: join(base, 'gitconfig'), GIT_CONFIG_NOSYSTEM: '1' }
+  configure(false)
+  values = new Map([['carpetas', JSON.stringify([projects])]])
+  history = []
+})
+afterEach(() => rmSync(base, { recursive: true, force: true, maxRetries: 5 }))
+
+function present<T>(value: T | null | undefined): T {
+  if (value === null || value === undefined) throw new Error('Falta')
+  return value
+}
+
+/** Un Claude falso: solo puede actuar pasando por el permiso de cada herramienta, como el real. */
+type Hands = {
+  use(tool: string, input: Record<string, unknown>): { allow: boolean; input?: Record<string, unknown> }
+  write(path: string, content: string): boolean
+  remove(path: string): void
+  read(path: string): string | null
+  search(texto: string): Promise<string>
+  root: string
+}
+
+function fakeClaude(act: (hands: Hands) => Promise<void> | void, reply: ClaudeResult = { ok: true, text: 'Listo.' }) {
+  const seen: ClaudeOptions[] = []
+  const run = async (opts: ClaudeOptions): Promise<ClaudeResult> => {
+    seen.push(opts)
+    const root = present(/La copia está en: (.+)/.exec(opts.system)?.[1]).trim()
+    const tools = present(opts.tools)
+    const use: Hands['use'] = (tool, input) => {
+      const permission = present(tools.authorize)(tool, input)
+      return permission.allow ? { allow: true, input: permission.input } : { allow: false }
+    }
+    await act({
+      root,
+      use,
+      write(path, content) {
+        const done = use('Write', { file_path: path, content })
+        if (done.allow) put(String(done.input?.file_path), '', content)
+        return done.allow
+      },
+      // Claude no borra con sus herramientas; sirve para probar un diff con borrados.
+      remove: (path) => rmSync(join(root, path)),
+      read(path) {
+        const done = use('Read', { file_path: path })
+        return done.allow ? readFileSync(String(done.input?.file_path), 'utf8') : null
+      },
+      search: (texto) => present(tools.own?.find((tool) => tool.name === 'buscar')).run({ texto }),
+    })
+    return reply
+  }
+  return { run, seen }
+}
+
+/** Un archivo del sistema: en Linux y Mac, `C:\` es solo un nombre raro dentro de la copia. */
+const OUTSIDE = process.platform === 'win32' ? 'C:\\Windows\\win.ini' : '/etc/passwd'
+
+const order = (patch: Partial<Order> = {}): Order => ({
+  id: '11111111-1111-4111-8111-111111111111',
+  type: 'trabajo',
+  request: 'cambia el saludo',
+  project: 'juguete',
+  status: 'en_curso',
+  device: 'pc',
+  effectStarted: false,
+  notBefore: null,
+  result: null,
+  createdAt: '2026-12-28T00:00:00.000Z',
+  ...patch,
+} as Order)
+
+function job(approvals: Approval[] = [], patch: Partial<Order> = {}, signal = new AbortController().signal) {
+  const asked: { action: string; preview: Record<string, unknown> }[] = []
+  const used: string[] = []
+  const value: Job = {
+    order: order(patch),
+    approvals,
+    signal,
+    async requestApproval(request) {
+      // La copia ya no existe cuando se pide permiso.
+      expect(copies()).toEqual([])
+      asked.push(structuredClone(request) as (typeof asked)[number])
+      return 'a1'
+    },
+    async withApproval(approval, _action, preview, effect) {
+      used.push(approval.id)
+      return effect(structuredClone(preview), signal)
+    },
+  }
+  return { value, asked, used }
+}
+
+const approved = (preview: unknown, action = 'aplicar-cambios'): Approval =>
+  ({ id: 'a1', orderId: order().id, action, preview, payloadHash: 'x', status: 'aprobada' }) as unknown as Approval
+
+const copies = () => {
+  const folder = join(temp, 'kairo-trabajo')
+  return existsSync(folder) ? readdirSync(folder) : []
+}
+
+const work = (run: (opts: ClaudeOptions) => Promise<ClaudeResult>) =>
+  createProjectWork({
+    local, sha256, dataFolder: join(base, 'datos'), history: { add: (entry) => void history.push(entry) }, run, tempDir: temp, gitEnv,
+  })
+
+/** Todo lo del proyecto, incluido `.git`, menos las marcas de tiempo. */
+function snapshot(dir = project): Record<string, string> {
+  const all: Record<string, string> = {}
+  for (const entry of readdirSync(dir, { withFileTypes: true, recursive: true })) {
+    if (!entry.isFile()) continue
+    const path = join(entry.parentPath, entry.name)
+    all[relative(dir, path)] = readFileSync(path).toString('base64')
+  }
+  return all
+}
+
+async function propose(act: (hands: Hands) => Promise<void> | void, patch: Partial<Order> = {}) {
+  const claude = fakeClaude(act)
+  const first = job([], patch)
+  const outcome = await work(claude.run).execute(first.value)
+  return { outcome, preview: first.asked[0]?.preview, claude }
+}
+
+/** Con `forged`, como si este equipo hubiera propuesto justo eso: así se prueban las comprobaciones del diff. */
+async function apply(preview: unknown, patch: Partial<Order> = {}, action = 'aplicar-cambios', forged = false) {
+  if (forged) await rememberProposal(local, order().id, preview, sha256)
+  const second = job([approved(preview, action)], patch)
+  const outcome = await work(async () => {
+    throw new Error('Al aplicar no se llama a Claude.')
+  }).execute(second.value)
+  return { outcome, used: second.used }
+}
+
+const failed = (outcome: Outcome) => {
+  expect(outcome).toMatchObject({ kind: 'terminada', status: 'fallida' })
+  return outcome.kind === 'terminada' ? (outcome.result ?? '') : ''
+}
+
+describe('pedir: copia, Claude y diff', () => {
+  it('pide una aprobación con el diff completo y sin tocar el proyecto', async () => {
+    createRepo({ 'saludo.txt': 'hola\n' })
+    const before = snapshot()
+    const { outcome, preview, claude } = await propose((hands) => {
+      expect(hands.read('saludo.txt')).toBe('hola\n')
+      hands.write('saludo.txt', 'buenas\n')
+    })
+    expect(outcome).toEqual({ kind: 'espera_aprobacion' })
+    expect(preview).toMatchObject({
+      proyecto: 'juguete', carpeta: project, base: git(project, 'rev-parse', 'HEAD').trim(),
+      archivos: ['saludo.txt'], resumen: 'Listo.', avisos: [],
+    })
+    expect(preview?.diff).toContain('-hola\n+buenas\n')
+    expect(snapshot()).toEqual(before)
+    expect(claude.seen[0]).toMatchObject({ model: 'sonnet', maxTurns: 60, tools: { builtin: ['Read', 'Edit', 'Write'] } })
+    expect(copies()).toEqual([])
+  })
+
+  it('el pedido no puede usar @ para meter archivos', async () => {
+    createRepo({ 'a.txt': 'a\n' })
+    const claude = fakeClaude(() => {})
+    await work(claude.run).execute(job([], { request: 'mira @C:\\Windows\\win.ini' }).value)
+    expect(claude.seen[0]?.prompt).not.toContain('@')
+  })
+
+  it('avisa de los cambios sin guardar y de lo que descarta .gitignore', async () => {
+    createRepo({ 'a.txt': 'a\n', '.gitignore': '*.log\n' })
+    put(project, 'sin-guardar.txt', 'x')
+    const { preview } = await propose((hands) => {
+      hands.write('a.txt', 'b\n')
+      hands.write('salida.log', 'x\n')
+    })
+    expect(preview?.avisos).toEqual([expect.stringContaining('1 archivo'), expect.stringContaining('salida.log')])
+    expect(preview?.diff).not.toContain('salida.log')
+  })
+
+  it('sin cambios termina hecha con el texto de Claude y sin pedir permiso', async () => {
+    createRepo({ 'a.txt': 'a\n' })
+    const { outcome, preview } = await propose(() => {})
+    expect(outcome).toEqual({ kind: 'terminada', status: 'hecha', result: 'Listo.' })
+    expect(preview).toBeUndefined()
+  })
+
+  it.each<[string, Partial<Order>, RegExp]>([
+    ['otro tipo de orden', { type: 'correo' }, /todavía/],
+    ['sin proyecto', { project: null }, /@proyecto/],
+    ['ninguno con ese nombre', { project: 'nada' }, /carpeta aprobada/],
+    ['una ruta', { project: '..' }, /nombre/],
+    ['una ruta completa', { project: 'C:\\Windows' }, /nombre/],
+  ])('%s: falla con un mensaje claro', async (_name, patch, message) => {
+    createRepo({ 'a.txt': 'a\n' })
+    const claude = fakeClaude(() => {})
+    expect(failed(await work(claude.run).execute(job([], patch).value))).toMatch(message)
+    expect(claude.seen).toEqual([])
+  })
+
+  it('el nombre no distingue mayúsculas, y dos candidatos se rechazan', async () => {
+    createRepo({ 'a.txt': 'a\n' })
+    expect((await propose(() => {}, { project: 'JUGUETE' })).outcome).toMatchObject({ status: 'hecha' })
+    const other = join(base, 'otros')
+    mkdirSync(join(other, 'juguete'), { recursive: true })
+    values.set('carpetas', JSON.stringify([projects, other]))
+    expect(failed((await propose(() => {})).outcome)).toMatch(/más de una/)
+  })
+
+  it('sin git, sin commits o dentro de otro repositorio se rechaza', async () => {
+    mkdirSync(project, { recursive: true })
+    expect(failed((await propose(() => {})).outcome)).toMatch(/git/)
+    git(project, 'init', '-q')
+    expect(failed((await propose(() => {})).outcome)).toMatch(/commit/)
+    mkdirSync(join(project, 'dentro'))
+    values.set('carpetas', JSON.stringify([project]))
+    expect(failed((await propose(() => {}, { project: 'dentro' })).outcome)).toMatch(/git/)
+  })
+
+  it.each<[string, (hands: Hands) => void, RegExp]>([
+    ['binario', (hands) => void writeFileSync(join(hands.root, 'a.bin'), Buffer.from([0, 1, 2])), /binario/],
+    ['no es UTF-8', (hands) => void writeFileSync(join(hands.root, 'latin.txt'), Buffer.from([0x63, 0x61, 0x66, 0xe9, 0x0a])), /UTF-8/],
+    ['demasiado grande', (hands) => void hands.write('grande.txt', 'linea de relleno\n'.repeat(40_000)), /512 KB/],
+  ])('diff %s: se rechaza sin pedir permiso', async (_name, act, message) => {
+    createRepo({ 'a.txt': 'a\n' })
+    const { outcome, preview } = await propose(act)
+    expect(failed(outcome)).toMatch(message)
+    expect(preview).toBeUndefined()
+    expect(copies()).toEqual([])
+  })
+
+  it('admite cientos de archivos con nombres largos y rechaza los que usan un filtro de git', async () => {
+    createRepo({ 'a.txt': 'a\n' })
+    const many = await propose((hands) => {
+      for (let n = 0; n < 250; n += 1) hands.write(`${'nombre-largo-'.repeat(10)}${n}.txt`, 'x\n')
+    })
+    expect(many.outcome).toEqual({ kind: 'espera_aprobacion' })
+    put(project, '.gitattributes', '*.dat filter=raro\n')
+    git(project, 'add', '-A')
+    git(project, 'commit', '-q', '-m', 'atributos')
+    expect(failed((await propose((hands) => void hands.write('x.dat', 'x\n'))).outcome)).toMatch(/filtro/)
+    // 250 escrituras con sus comprobaciones pasan de los 5 s por defecto.
+  }, 30_000)
+
+  it('leer fuera de la copia o un .env queda rechazado y anotado, y buscar no lo saca', async () => {
+    createRepo({ 'a.txt': 'CLAVE pública\n', '.env': 'CLAVE=secreta\n', 'sub/.env.local': 'CLAVE=otra\n' })
+    let found = ''
+    await propose(async (hands) => {
+      expect(hands.read(OUTSIDE)).toBeNull()
+      expect(hands.read('.env')).toBeNull()
+      expect(hands.read(join(project, 'a.txt'))).toBeNull()
+      expect(hands.read('..\\..\\x')).toBeNull()
+      expect(hands.write('.git/hooks/pre-commit', 'x')).toBe(false)
+      expect(hands.use('Bash', { command: 'dir' }).allow).toBe(false)
+      expect(hands.use('Read', { path: 'a.txt' }).allow).toBe(false)
+      expect(hands.use('Read', { file_path: 'a.txt', otra: 1 }).allow).toBe(false)
+      expect(hands.use('mcp__kairo__buscar', {}).allow).toBe(false)
+      expect(hands.use('mcp__kairo__buscar', { texto: 'CLAVE' }).allow).toBe(true)
+      found = await hands.search('clave')
+    })
+    expect(found).toContain('a.txt:1: CLAVE pública')
+    expect(found).not.toMatch(/secreta|otra|\.env/)
+    const denied = history.filter((entry) => entry.action === 'acceso-negado')
+    expect(denied.map((entry) => entry.target)).toEqual(expect.arrayContaining([OUTSIDE, '.env', 'Bash']))
+    expect(JSON.stringify(history)).not.toContain('secreta')
+  })
+
+  it('buscar encuentra por nombre y toma el texto al pie de la letra', async () => {
+    createRepo({ 'carpeta/informe.md': 'a.c\nabc\n' })
+    await propose(async (hands) => {
+      expect(await hands.search('informe')).toContain('informe.md')
+      const found = await hands.search('a.c')
+      expect(found).toContain(':1: a.c')
+      expect(found).not.toContain(':2:')
+      expect(await hands.search('no está')).toBe('Sin resultados.')
+    })
+  })
+
+  it('no ejecuta los hooks ni la configuración local del proyecto', async () => {
+    createRepo({ 'a.txt': 'a\n' })
+    const mark = join(base, 'ejecutado').replaceAll('\\', '/')
+    const script = `#!/bin/sh\necho x > "${mark}"\n`
+    for (const hook of ['post-checkout', 'pre-commit', 'post-index-change']) put(project, `.git/hooks/${hook}`, script)
+    git(project, 'config', 'core.fsmonitor', `sh -c 'echo x > "${mark}"'`)
+    const { preview } = await propose((hands) => void hands.write('a.txt', 'b\n'))
+    await apply(preview)
+    expect(existsSync(mark)).toBe(false)
+    expect(read('a.txt')).toBe('b\n')
+  })
+
+  it('las variables GIT_ heredadas no desvían a otro repositorio', async () => {
+    createRepo({ 'a.txt': 'a\n' })
+    process.env.GIT_DIR = join(base, 'no-existe')
+    try {
+      expect((await propose((hands) => void hands.write('a.txt', 'b\n'))).outcome).toEqual({ kind: 'espera_aprobacion' })
+    } finally {
+      delete process.env.GIT_DIR
+    }
+  })
+
+  it.each<[string, ClaudeResult, unknown]>([
+    ['límite', { ok: false, reason: 'limite', detail: 'd' }, { kind: 'reintentar', delaySeconds: 1800 }],
+    ['sin sesión', { ok: false, reason: 'sin_sesion', detail: 'Entra.' }, { kind: 'terminada', status: 'fallida', result: 'Entra.' }],
+    ['error', { ok: false, reason: 'error', detail: 'Falló.' }, { kind: 'terminada', status: 'fallida', result: 'Falló.' }],
+  ])('%s de Claude', async (_name, reply, outcome) => {
+    createRepo({ 'a.txt': 'a\n' })
+    const claude = fakeClaude((hands) => void hands.write('a.txt', 'b\n'), reply)
+    const first = job()
+    expect(await work(claude.run).execute(first.value)).toEqual(outcome)
+    expect(first.asked).toEqual([])
+    expect(copies()).toEqual([])
+  })
+
+  it('cancelado o abortado: borra la copia y deja decidir al ejecutor', async () => {
+    createRepo({ 'a.txt': 'a\n' })
+    const controller = new AbortController()
+    const claude = fakeClaude(() => controller.abort(), { ok: false, reason: 'cancelado', detail: 'c' })
+    await expect(work(claude.run).execute(job([], {}, controller.signal).value)).rejects.toThrow()
+    expect(copies()).toEqual([])
+  })
+})
+
+describe('aplicar', () => {
+  it.each([true, false])('aplica sin commit, con autocrlf=%s, archivos CRLF y LF, nuevos, borrados y nombres raros', async (autocrlf) => {
+    configure(false)
+    createRepo({ 'windows.txt': 'uno\r\ndos\r\n', 'unix.txt': 'uno\ndos\n', 'borrar.txt': 'adiós\n', 'con espacio/año ñ.txt': 'a\n' })
+    configure(autocrlf)
+    const head = git(project, 'rev-parse', 'HEAD')
+    const { preview } = await propose((hands) => {
+      hands.write('windows.txt', 'uno\r\ntres\r\n')
+      hands.write('unix.txt', autocrlf ? 'uno\r\ntres\r\n' : 'uno\ntres\n')
+      hands.write('con espacio/año ñ.txt', 'b\n')
+      hands.write('nuevo archivo é.txt', 'nuevo\n')
+      hands.remove('borrar.txt')
+    })
+    expect(preview?.diff).toContain('año ñ.txt')
+    const { outcome, used } = await apply(preview)
+    expect(outcome).toMatchObject({ kind: 'terminada', status: 'hecha', result: expect.stringContaining('sin commit') })
+    expect(used).toEqual(['a1'])
+    expect(read('windows.txt')).toBe('uno\r\ntres\r\n')
+    expect(read('unix.txt').replaceAll('\r\n', '\n')).toBe('uno\ntres\n')
+    expect(read('con espacio/año ñ.txt').trim()).toBe('b')
+    expect(read('nuevo archivo é.txt').trim()).toBe('nuevo')
+    expect(existsSync(join(project, 'borrar.txt'))).toBe(false)
+    expect(git(project, 'rev-parse', 'HEAD')).toBe(head)
+    expect(git(project, 'diff', '--cached', '--name-only')).toBe('')
+  })
+
+  it('conserva lo que la persona tenía sin guardar', async () => {
+    createRepo({ 'a.txt': 'a\n', 'b.txt': 'b\n' })
+    put(project, 'b.txt', 'mío\n')
+    const { preview } = await propose((hands) => void hands.write('a.txt', 'A\n'))
+    await apply(preview)
+    expect([read('a.txt'), read('b.txt')]).toEqual(['A\n', 'mío\n'])
+  })
+
+  it('si el proyecto cambió y el diff no encaja, avisa y no toca nada ni gasta la aprobación', async () => {
+    createRepo({ 'a.txt': 'a\n', 'b.txt': 'b\n' })
+    const { preview } = await propose((hands) => {
+      hands.write('a.txt', 'A\n')
+      hands.write('b.txt', 'B\n')
+    })
+    put(project, 'b.txt', 'otra cosa\n')
+    const before = snapshot()
+    const { outcome, used } = await apply(preview)
+    expect(failed(outcome)).toMatch(/cambió/)
+    expect(used).toEqual([])
+    expect(snapshot()).toEqual(before)
+  })
+
+  const patch = (path: string, extra = 'new file mode 100644\n') =>
+    `diff --git a/${path} b/${path}\n${extra}--- /dev/null\n+++ b/${path}\n@@ -0,0 +1 @@\n+x\n`
+
+  it.each<[string, string]>([
+    ['sube de carpeta', patch('../fuera.txt')],
+    ['ruta absoluta', patch('C:/Windows/kairo.txt')],
+    ['hook de git', patch('.git/hooks/x')],
+    ['un .env', patch('.env')],
+    ['enlace simbólico', patch('enlace', 'new file mode 120000\n')],
+    ['dentro del vault', patch('vault/nota.md')],
+    ['cambio de modo', 'diff --git a/a.txt b/a.txt\nold mode 100644\nnew mode 100755\n'],
+    ['renombrado', 'diff --git a/a.txt b/b.txt\nsimilarity index 100%\nrename from a.txt\nrename to b.txt\n'],
+    ['no es un diff', 'hola\n'],
+  ])('diff manipulado (%s): se rechaza sin tocar nada', async (_name, diff) => {
+    createRepo({ 'a.txt': 'a\n', 'vault/x.md': 'x\n' })
+    values.set('vault', join(project, 'vault'))
+    const { preview } = await propose((hands) => void hands.write('a.txt', 'b\n'))
+    const before = snapshot()
+    const { outcome, used } = await apply({ ...preview, diff }, {}, 'aplicar-cambios', true)
+    // Se rechaza por el diff, no porque falte la propuesta.
+    expect(failed(outcome)).not.toMatch(/no propuso/)
+    expect(used).toEqual([])
+    expect(snapshot()).toEqual(before)
+    expect(existsSync(join(base, 'proyectos', 'fuera.txt'))).toBe(false)
+  })
+
+  it('no escribe a través de un enlace del proyecto', async () => {
+    createRepo({ 'a.txt': 'a\n' })
+    const { preview } = await propose((hands) => void hands.write('sub/nuevo.txt', 'x\n'))
+    mkdirSync(join(base, 'afuera'))
+    symlinkSync(join(base, 'afuera'), join(project, 'sub'), 'junction')
+    const { outcome, used } = await apply(preview)
+    failed(outcome)
+    expect(used).toEqual([])
+    expect(readdirSync(join(base, 'afuera'))).toEqual([])
+  })
+
+  it('una acción desconocida, un preview raro o una carpeta ya sin aprobar no ejecutan nada', async () => {
+    createRepo({ 'a.txt': 'a\n' })
+    const { preview } = await propose((hands) => void hands.write('a.txt', 'b\n'))
+    for (const attempt of [
+      () => apply(preview, {}, 'borrar-todo'),
+      () => apply(preview, {}, 'constructor'),
+      () => apply({ ...preview, extra: 1 }),
+      () => apply({ ...preview, base: '0'.repeat(40) }, {}, 'aplicar-cambios', true),
+      () => apply(preview, { project: 'otro' }),
+    ]) {
+      const { outcome, used } = await attempt()
+      failed(outcome)
+      expect(used).toEqual([])
+    }
+    values.set('carpetas', '[]')
+    failed((await apply(preview)).outcome)
+    expect(read('a.txt')).toBe('a\n')
+  })
+
+  it('las aprobaciones usadas se saltan y se vuelve a preparar el cambio', async () => {
+    createRepo({ 'a.txt': 'a\n' })
+    const claude = fakeClaude((hands) => void hands.write('a.txt', 'b\n'))
+    const again = job([{ ...approved({}), status: 'usada' }])
+    expect(await work(claude.run).execute(again.value)).toEqual({ kind: 'espera_aprobacion' })
+    expect(again.used).toEqual([])
+  })
+})
+
+describe('lo que se aprueba tiene que venir de este equipo', () => {
+  it('una aprobación que nunca se propuso aquí, o distinta de la propuesta, no se aplica', async () => {
+    createRepo({ 'a.txt': 'a\n' })
+    const { preview } = await propose((hands) => void hands.write('a.txt', 'b\n'))
+    const forged = { ...preview, diff: String(preview?.diff).replace('+b', '+malo') }
+    for (const content of [forged, { ...preview, resumen: 'otro' }]) {
+      const { outcome, used } = await apply(content)
+      expect(failed(outcome)).toMatch(/no propuso/)
+      expect(used).toEqual([])
+    }
+    values.delete('propuestas')
+    expect(failed((await apply(preview)).outcome)).toMatch(/no propuso/)
+    values.set('propuestas', '{dañado')
+    expect(failed((await apply(preview)).outcome)).toMatch(/no propuso/)
+    expect(read('a.txt')).toBe('a\n')
+  })
+
+  it('también dentro del efecto se exige lo propuesto', async () => {
+    createRepo({ 'a.txt': 'a\n' })
+    const { preview } = await propose((hands) => void hands.write('a.txt', 'b\n'))
+    const value = job([approved(preview)])
+    value.value.withApproval = async (_approval, _action, content, effect) => {
+      values.delete('propuestas')
+      return effect(structuredClone(content), value.value.signal)
+    }
+    expect(failed(await work(fakeClaude(() => {}).run).execute(value.value))).toMatch(/no propuso/)
+    expect(read('a.txt')).toBe('a\n')
+  })
+
+  it('los archivos declarados tienen que ser los del diff', async () => {
+    createRepo({ 'a.txt': 'a\n' })
+    const { preview } = await propose((hands) => void hands.write('a.txt', 'b\n'))
+    const { outcome, used } = await apply({ ...preview, archivos: ['otro.txt'] }, {}, 'aplicar-cambios', true)
+    expect(failed(outcome)).toMatch(/lista de archivos/)
+    expect(used).toEqual([])
+    expect(read('a.txt')).toBe('a\n')
+  })
+})
+
+describe('filtros del repositorio', () => {
+  it.each(['config', 'include'])('un filtro propio del repositorio (%s) no se ejecuta ni al proponer ni al aplicar', async (where) => {
+    createRepo({ 'a.txt': 'a\n' })
+    const { preview } = await propose((hands) => void hands.write('a.txt', 'b\n'))
+    expect(preview).toBeDefined()
+    // Sin confirmar: está en el proyecto real y no en la copia.
+    put(project, '.gitattributes', '*.txt filter=x\n')
+    const mark = join(base, 'testigo').replaceAll('\\', '/')
+    const command = `sh -c 'echo x > "${mark}"; cat'`
+    if (where === 'config') git(project, 'config', 'filter.x.clean', command)
+    else {
+      git(project, 'config', '-f', join(project, '.git', 'extra'), 'filter.x.clean', command)
+      git(project, 'config', 'include.path', 'extra')
+    }
+    // Fecha distinta: `git status` tiene que volver a leerlo.
+    const later = new Date(Date.now() + 60_000)
+    utimesSync(join(project, 'a.txt'), later, later)
+
+    // El testigo primero: es lo que de verdad importa.
+    const applied = (await apply(preview)).outcome
+    expect(existsSync(mark)).toBe(false)
+    expect(failed(applied)).toMatch(/filtro/)
+    const claude = fakeClaude((hands) => void hands.write('a.txt', 'c\n'))
+    expect(failed(await work(claude.run).execute(job().value))).toMatch(/filtro/)
+    expect(claude.seen).toEqual([])
+    expect(existsSync(mark)).toBe(false)
+    expect(read('a.txt')).toBe('a\n')
+  })
+})
+
+describe('copias viejas', () => {
+  it('barre las propias de más de 2 horas, sin seguir enlaces ni tocar lo demás', async () => {
+    const folder = join(temp, 'kairo-trabajo')
+    const outside = join(base, 'ajeno')
+    put(outside, 'importante.txt', 'x')
+    for (const name of ['copia-Vieja1', 'copia-Nueva1', 'otra-cosa']) put(folder, `${name}/f`, 'x')
+    symlinkSync(outside, join(folder, 'copia-Enlace'), 'junction')
+    const old = new Date(Date.now() - 3 * 3_600_000)
+    for (const name of ['copia-Vieja1', 'otra-cosa']) utimesSync(join(folder, name), old, old)
+    await work(fakeClaude(() => {}).run).sweep()
+    expect(readdirSync(folder).sort()).toEqual(['copia-Enlace', 'copia-Nueva1', 'otra-cosa'])
+    expect(statSync(join(outside, 'importante.txt')).isFile()).toBe(true)
+  })
+})

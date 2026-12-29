@@ -429,6 +429,19 @@ describe('CLI · órdenes', () => {
     expect(log).toEqual([])
   })
 
+  it('/aprobar no aprueba si lo pendiente cambió entre mostrarlo y el «sí»', async () => {
+    const approvals = [anApproval()]
+    const { say, log } = await withQueue(undefined, approvals)
+    await say('/aprobar')
+    const preview = { para: 'intruso@example.com' }
+    approvals[0] = anApproval({ preview, payloadHash: payloadHash(anApproval().action, preview, sha256) })
+    expect(await say('sí')).toContain('cambió')
+    await say('/aprobar')
+    approvals.splice(0)
+    expect(await say('sí')).toContain('No aprobé')
+    expect(log.filter(([name]) => name === 'resolve')).toEqual([])
+  })
+
   it('/aprobar se niega si el contenido no coincide con su hash', async () => {
     const { say, log } = await withQueue(undefined, [anApproval({ preview: { ...PREVIEW, para: 'otro@example.com' } })])
     const reply = await say('/aprobar')
@@ -558,5 +571,78 @@ describe('CLI · órdenes', () => {
     for (const name of ['/pedir', '/ordenes', '/aprobar', '/rechazar', '/cancelar', '/confirmar']) {
       expect(help).toContain(name)
     }
+  })
+})
+
+describe('CLI · trabajo', () => {
+  function withWork(signIn: Cloud['signIn'] = async () => null) {
+    const log: string[] = []
+    let pending: string[] = []
+    const work = {
+      start: () => void log.push('start'),
+      pause: async () => void log.push('pause'),
+      resume: () => void log.push('resume'),
+      stop: async () => void log.push('stop'),
+      status: () => 'Trabajo: activo.',
+      notices: () => pending.splice(0),
+    }
+    const store = createMemoryStore()
+    const app = createApp({
+      store, local: { get: async () => null, set: async () => {} }, clock: createClock('pc', () => NOW.getTime()),
+      cloud: fakeCloud({ signIn }).cloud, queue: null, outbox: createMemoryOutbox(), sha256, device: 'pc',
+      now: () => NOW, newId: () => uuid(1), work,
+    })
+    const say = async (line: string) => (await app.handle(line)).text
+    return { app, say, log, notify: (text: string) => (pending = [text]) }
+  }
+
+  it('arranca al entrar, se pausa, sigue y se detiene al cerrar', async () => {
+    const { app, say, log } = withWork()
+    expect(log).toEqual([])
+    await login(say)
+    expect(await say('/trabajo')).toBe('Trabajo: activo.')
+    await say('/trabajo pausar')
+    await say('/trabajo seguir')
+    expect(await say('/trabajo otra')).toMatch(/pausar/)
+    await app.close()
+    expect(log).toEqual(['start', 'pause', 'resume', 'stop'])
+  })
+
+  it('si no entra, no arranca', async () => {
+    const { say, log } = withWork(async () => 'Correo o contraseña incorrectos.')
+    await login(say)
+    expect(log).toEqual(['stop'])
+  })
+
+  it('los avisos salen por el tic, y sin ejecutor lo dice', async () => {
+    const { app, say, notify } = withWork()
+    await login(say)
+    notify('La orden 1 espera tu aprobación.')
+    expect(await app.tick()).toContain('espera tu aprobación')
+    const { say: plain } = setup()
+    expect(await plain('/trabajo')).toMatch(/no ejecuta/i)
+    expect(await plain('/ayuda')).toContain('/trabajo')
+  })
+})
+
+describe('CLI · aprobar un cambio largo', () => {
+  it('junto a la pregunta repite los archivos con sus líneas, calculados del diff', async () => {
+    const diff =
+      'diff --git a/real.txt b/real.txt\n--- a/real.txt\n+++ b/real.txt\n@@ -1,2 +1,3 @@\n igual\n--- viejo\n+++ nuevo\n+otra\n' +
+      'diff --git a/vacio b/vacio\nnew file mode 100644\nindex 0000000..e69de29\n'
+    const preview = {
+      proyecto: 'juguete', carpeta: 'C:\\dev\\juguete', base: 'a'.repeat(40),
+      archivos: ['declarado.txt'], resumen: 'r', avisos: [], diff,
+    }
+    const approval = anApproval({ action: 'aplicar-cambios', preview, payloadHash: payloadHash('aplicar-cambios', preview, sha256) })
+    const { say } = await withQueue(undefined, [approval])
+    const shown = await say('/aprobar')
+    const end = shown.slice(shown.indexOf('Diff completo:'))
+    const summary = end.slice(end.indexOf('En el diff:'))
+    expect(summary).toContain('2 archivos, +2 −1, 11 líneas')
+    expect(summary).toContain('+2 −1  "real.txt"')
+    expect(summary).toContain('+0 −0  "vacio"')
+    expect(summary).not.toContain('declarado')
+    expect(summary.trimEnd().split('\n').at(-1)).toContain('¿Aprobar?')
   })
 })
