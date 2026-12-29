@@ -1,6 +1,7 @@
 import {
   createOrder,
   ORDER_TYPES,
+  parseGitRequest,
   payloadHash,
   QueueError,
   RemoteError,
@@ -13,8 +14,8 @@ import {
   type OrderType,
   type Outbox,
 } from '@kairo/core'
-import { APPLY_ACTION } from '@kairo/agent'
-import { oneLine, quoted, render, renderChanges, renderTotals, visible, wrap } from './show.js'
+import { APPLY_ACTION, COMMIT_ACTION, PUSH_ACTION } from '@kairo/agent'
+import { oneLine, quoted, render, renderChanges, renderCommit, renderPush, renderTotals, visible, wrap } from './show.js'
 
 /** Preguntas que esperan un «sí». */
 /** `hash`: la firma de lo que se mostró. */
@@ -35,6 +36,12 @@ type Deps = {
 }
 
 const USAGE = 'Escribe qué pedir: /pedir [correo:|documento:|evento:] [@proyecto] <texto>'
+const COMMIT_USAGE = 'Escribe: /commit @proyecto <mensaje>'
+const PUSH_USAGE = 'Escribe: /push @proyecto (sin nada más; sube la rama actual)'
+/** La vista propia de cada acción. Si el contenido no tiene su forma exacta, se muestra entero con `render`. */
+const VIEWS = new Map([[APPLY_ACTION, renderChanges], [COMMIT_ACTION, renderCommit], [PUSH_ACTION, renderPush]])
+/** Las que llevan diff: junto a la pregunta se repiten sus totales. */
+const WITH_DIFF: string[] = [APPLY_ACTION, COMMIT_ACTION]
 const MIN_REF = 4
 const FINISHED = ['hecha', 'fallida', 'cancelada']
 
@@ -143,18 +150,33 @@ export function createOrderCommands({ device, outbox, sha256, now, newId, syncLa
     }
   }
 
+  async function note(input: Parameters<typeof createOrder>[0]): Promise<OrderReply> {
+    let order: NewOrder
+    try {
+      order = createOrder(input, { id: newId(), createdAt: now().toISOString(), from: device })
+    } catch {
+      return { text: 'No pude anotar la orden: el pedido va de 1 a 4000 caracteres y el proyecto hasta 200.' }
+    }
+    await outbox.add(order)
+    syncLater()
+    return { text: `Orden anotada: ${describeOrder(order)}` }
+  }
+
   return {
     async create(argument: string): Promise<OrderReply> {
-      if (!argument) return { text: USAGE }
-      let order: NewOrder
-      try {
-        order = createOrder(parseRequest(argument), { id: newId(), createdAt: now().toISOString(), from: device })
-      } catch {
-        return { text: 'No pude anotar la orden: el pedido va de 1 a 4000 caracteres y el proyecto hasta 200.' }
-      }
-      await outbox.add(order)
-      syncLater()
-      return { text: `Orden anotada: ${describeOrder(order)}` }
+      return argument ? note(parseRequest(argument)) : { text: USAGE }
+    },
+
+    async commit(argument: string): Promise<OrderReply> {
+      const [, project, message] = /^@(\S+)\s+([\s\S]+)$/.exec(argument) ?? []
+      const request = `/commit ${message ?? ''}`
+      if (!project || parseGitRequest(request).kind !== 'commit') return { text: COMMIT_USAGE }
+      return note({ type: 'trabajo', project, request })
+    },
+
+    async push(argument: string): Promise<OrderReply> {
+      const [, project] = /^@(\S+)$/.exec(argument) ?? []
+      return project ? note({ type: 'trabajo', project, request: '/push' }) : { text: PUSH_USAGE }
     },
 
     async list(): Promise<OrderReply> {
@@ -189,9 +211,9 @@ export function createOrderCommands({ device, outbox, sha256, now, newId, syncLa
           // Entera y sin normalizar: es parte de lo que se firma.
           `Acción: ${visible(quoted(approval.action))}`,
           'Contenido exacto:',
-          ...((approval.action === APPLY_ACTION && renderChanges(approval.preview, '  ')) || render(approval.preview, '  ')),
+          ...(VIEWS.get(approval.action)?.(approval.preview, '  ') ?? render(approval.preview, '  ')),
           // Junto a la pregunta: el comienzo de un diff largo ya no se ve.
-          ...(approval.action === APPLY_ACTION ? renderTotals(approval.preview, '') : []),
+          ...(WITH_DIFF.includes(approval.action) ? renderTotals(approval.preview, '') : []),
           ...(order?.effectStarted ? ['Ojo: esta orden ya tuvo efectos: revisa que no se repitan.'] : []),
           '¿Aprobar? Escribe «sí»; cualquier otra respuesta la deja pendiente.',
         ].join('\n')

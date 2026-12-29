@@ -41,6 +41,9 @@ export function createGit({ cwd, env = {} }: { cwd: string; env?: Record<string,
         'core.quotePath=false',
         'submodule.recurse=false',
         'safe.bareRepository=explicit',
+        // El repositorio no puede cambiar la historia que se lee.
+        'core.useReplaceRefs=false',
+        'core.commitGraph=false',
       ].flatMap((each) => ['-c', each]),
       ...args,
     ]
@@ -57,6 +60,7 @@ export function createGit({ cwd, env = {} }: { cwd: string; env?: Record<string,
             GIT_LFS_SKIP_SMUDGE: '1',
             // Un clon parcial no debe salir a la red a buscar objetos.
             GIT_NO_LAZY_FETCH: '1',
+            GIT_NO_REPLACE_OBJECTS: '1',
             ...env,
           },
           shell: false,

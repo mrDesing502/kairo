@@ -427,7 +427,7 @@ Se resuelve la ruta real antes de decidir y se niega por defecto. Siempre exclui
 **Cómo trabaja:**
 
 1. En un proyecto con git, Claude edita en un worktree temporal. Al final se pide **una** aprobación con el diff completo y solo entonces se aplica al proyecto.
-2. Fuera de git, crear archivos es libre; sobrescribir o borrar pide aprobación uno por uno.
+2. Fuera de git, Claude trabaja en una copia temporal; se pide **una** aprobación con el diff completo y se respalda antes de aplicar (decidido el 2026-12-29; ver 11b-2).
 3. Ejecutar un comando, hacer commit o push siempre pide aprobación con el comando y la carpeta exactos. Lo ejecuta Kairo, sin intérprete de consola.
 4. Todo efecto aprobado pasa por `use_approval` con el hash del contenido **antes** de ejecutarse.
 
@@ -471,7 +471,57 @@ Se resuelve la ruta real antes de decidir y se niega por defecto. Siempre exclui
 
 **Pendiente para la tarea 12:** que `resolve_approval` reciba `p_hash` y la base compare la firma al aprobar. Hoy la CLI relee la aprobación justo antes, lo que deja una ventana mínima.
 
-**Parte 11b-2, pendiente:** carpetas sin git, ejecutar comandos, commit y push.
+También para la tarea 12:
+
+- Quien pueda escribir en Supabase con la sesión de la persona puede marcar como `aprobada` una orden que este equipo propuso: `wasProposed` frena contenido inventado, no un «sí» inventado.
+- En Windows, un `include.path` o `alternates` hacia una ruta de red podría provocar una autenticación. Sin verificar.
+
+**Parte 11b-2**, en tres partes (decidido con el usuario el 2026-12-29):
+
+*Commit y push*
+
+- [x] `/commit @proyecto <mensaje>`: se propone rama, autor, mensaje, archivos y diff; tras el «sí» se confirma justo ese árbol.
+- [x] `/push @proyecto`: se propone URL, commits y archivos; tras el «sí» sube la rama actual a `origin`, sin forzar.
+- [x] Claude no interviene ni puede proponerlos.
+- [x] Recorrido `/commit` → `/aprobar` → `/push` → `/aprobar` con el Supabase local y un remoto local.
+- [ ] Push real por https o ssh (GitHub), sin ventanas ni preguntas de contraseña.
+- [ ] Probado en la Mac.
+
+*Comandos*
+
+- [ ] Solo los pide la persona con `/ejecutar @proyecto <comando>`; Claude no los propone.
+- [ ] La salida se queda en el equipo; a Supabase sube solo si terminó bien o mal.
+
+*Carpetas sin git*
+
+- [ ] Claude trabaja en una copia temporal de la carpeta.
+- [ ] **Una** aprobación con el diff completo y respaldo antes de aplicar.
+
+**Decidido al construir commit y push:**
+
+- La orden sigue siendo `trabajo`; la petición `/commit <mensaje>` o `/push` la interpreta `parseGitRequest` (core), igual en la CLI y en el ejecutor. La acción aprobada tiene que corresponder a la orden.
+- Sin migraciones: mismas órdenes y aprobaciones, con las acciones `hacer-commit` y `hacer-push`.
+- Nada en `main`, `master`, `dev` ni `develop`, con HEAD desprendido ni con un merge, rebase, cherry-pick o revert a medias; el push rechaza además la rama por defecto del remoto.
+- Commit: si hay algo preparado entra solo eso; si no, todo lo no ignorado. Se propone con un índice temporal y se hace con `commit-tree` y `update-ref` (con el valor viejo), así que no corre ningún hook.
+- Push: solo https o ssh, sin usuario ni token en la URL (en ssh, el usuario sí). Se rechaza la configuración propia del repositorio que ejecute programas o desvíe la conexión; la global de la persona vale. Si falla o se corta, manda lo que diga el remoto y no se reintenta.
+- El remoto local solo se admite con `allowLocalRemote`, que únicamente pasan las pruebas.
+- Los commits «por subir» son los que el remoto no tiene según `ls-remote`, no según las referencias locales. Tras subir se actualiza `refs/remotes/origin/<rama>`.
+
+**Rechazos añadidos tras la auditoría de seguridad:**
+
+- Configuración propia del repositorio con `ssh.*` o con un remoto cuyo nombre lleve `/`, `:`, `@` o `\` (`git push <url>` lo usaría en vez de la URL); también `hook.*`, que vale además para las órdenes de Claude.
+- URL de `origin` con algo que no sea ASCII visible o con barra invertida; la forma corta de ssh sin una `/` en la ruta.
+- `info/grafts`, repositorio superficial, rama que es una referencia simbólica, y datos de git (`.git`, `commondir`) fuera del proyecto y de las carpetas aprobadas.
+- git ignora `refs/replace` y commit-graph en todo lo que hace Kairo; el diff sale del mismo árbol que se confirma; el confirmador se muestra y se vuelve a comprobar.
+
+**Límites conocidos de commit y push:**
+
+- Los hooks del proyecto no corren (ni los de LFS: los archivos con filtro se rechazan) y el commit no va firmado.
+- Lo que protege el guardián no se confirma ni se sube, incluido `.env.example` y `.npmrc`; un commit que borre uno de ellos tampoco se sube.
+- Al proponer un commit, git guarda los objetos de los archivos aunque después se rechace la aprobación.
+- Las variables `GIT_*` no se heredan: un `GIT_SSH` propio no se usa (`core.sshCommand` global sí). Con una clave ssh con frase y sin agente, el push falla en vez de preguntar.
+- Si se corta un push, `ssh` o el ayudante https pueden seguir un momento: podría llegar después de anotarse como fallido.
+- Un push admite hasta 200 commits y el diff de un commit, 512 KB.
 
 **Pendiente para 11c:** `leer_vault`, `crear_borrador`, `crear_evento`, `crear_documento`, `pedir_aprobacion` y las notas del vault.
 

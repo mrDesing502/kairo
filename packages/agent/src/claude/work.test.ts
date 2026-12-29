@@ -178,7 +178,7 @@ async function propose(act: (hands: Hands) => Promise<void> | void, patch: Parti
 
 /** Con `forged`, como si este equipo hubiera propuesto justo eso: así se prueban las comprobaciones del diff. */
 async function apply(preview: unknown, patch: Partial<Order> = {}, action = 'aplicar-cambios', forged = false) {
-  if (forged) await rememberProposal(local, order().id, preview, sha256)
+  if (forged) await rememberProposal(local, order().id, action, preview, sha256)
   const second = job([approved(preview, action)], patch)
   const outcome = await work(async () => {
     throw new Error('Al aplicar no se llama a Claude.')

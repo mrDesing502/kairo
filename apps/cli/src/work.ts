@@ -79,7 +79,7 @@ export function createWorkControl({ build, sweep }: {
     status() {
       if (paused) return 'Trabajo pausado en este equipo. /trabajo seguir lo reanuda.'
       if (!runner) return 'Trabajo detenido: empieza al entrar con /entrar.'
-      return 'Trabajo activo: Claude toma las órdenes «trabajo» de este equipo. /trabajo pausar lo detiene.'
+      return 'Trabajo activo: este equipo toma sus órdenes «trabajo» (Claude edita; /commit y /push los hace Kairo). /trabajo pausar lo detiene.'
     },
     notices: () => pending.splice(0),
   }

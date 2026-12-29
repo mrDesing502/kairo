@@ -111,3 +111,21 @@ export function createOrder(
 export function payloadHash(action: string, preview: unknown, sha256: (text: string) => string): string {
   return sha256(canonical({ action, preview }))
 }
+
+/** Lo que pide una orden `trabajo`. Solo `trabajo` la hace Claude. */
+export type GitRequest =
+  | { kind: 'trabajo' }
+  | { kind: 'commit'; message: string }
+  | { kind: 'push' }
+  | { kind: 'invalido'; reason: 'sin_mensaje' | 'mensaje_no_guardable' | 'push_con_texto' }
+
+/** La única lectura de `/commit <mensaje>` y `/push`, para la CLI y el ejecutor. */
+export function parseGitRequest(request: string): GitRequest {
+  const found = /^\/(commit|push)(?:\s+([\s\S]*))?$/i.exec(request.trim())
+  if (!found) return { kind: 'trabajo' }
+  const rest = (found[2] ?? '').trim()
+  if (found[1]?.toLowerCase() === 'push') return rest ? { kind: 'invalido', reason: 'push_con_texto' } : { kind: 'push' }
+  if (!rest) return { kind: 'invalido', reason: 'sin_mensaje' }
+  if (!storable(rest)) return { kind: 'invalido', reason: 'mensaje_no_guardable' }
+  return { kind: 'commit', message: rest }
+}
