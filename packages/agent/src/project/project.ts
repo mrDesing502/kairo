@@ -37,14 +37,11 @@ export async function findProject(access: Access, name: string | null): Promise<
 
 const FILTERS = String.raw`^filter\..*\.(clean|smudge|process)$`
 
-/**
- * Un filtro definido por el propio repositorio es un programa que `git status` o `git apply` ejecutarían.
- * Los del sistema y los de la persona sí valen. Incluye lo que entra por `include.path`.
- */
-export async function rejectLocalFilters(git: Git, project: string, signal: AbortSignal): Promise<void> {
+/** Niega si el propio repositorio (también vía `include.path`) define alguna clave que casa con `pattern`. */
+export async function rejectLocalConfig(git: Git, project: string, pattern: string, message: string, signal: AbortSignal): Promise<void> {
   let listed: Buffer
   try {
-    listed = await git(project, ['config', '--show-scope', '-z', '--get-regexp', FILTERS], { signal })
+    listed = await git(project, ['config', '--show-scope', '-z', '--get-regexp', pattern], { signal })
   } catch (error) {
     if (signal.aborted) throw error
     // 1: no hay ninguno. Cualquier otra cosa no permite saberlo.
@@ -53,9 +50,20 @@ export async function rejectLocalFilters(git: Git, project: string, signal: Abor
   }
   // Pares «alcance, clave y valor».
   const scopes = listed.toString('utf8').split('\u0000').filter((_, index) => index % 2 === 0)
-  if (scopes.some((scope) => scope === 'local' || scope === 'worktree')) {
-    refuse('Ese repositorio define un filtro de git en su propia configuración, que ejecutaría un programa: no trabajo en él.')
-  }
+  if (scopes.some((scope) => scope === 'local' || scope === 'worktree')) refuse(message)
+}
+
+const HOOKS = String.raw`^hook\..*`
+
+/**
+ * Un filtro o un hook definido por el propio repositorio es un programa que git ejecutaría
+ * (`core.hooksPath` no desactiva los hooks de la configuración). Los del sistema y los de la persona sí valen.
+ */
+export async function rejectLocalPrograms(git: Git, project: string, signal: AbortSignal): Promise<void> {
+  const rejected = (what: string) =>
+    `Ese repositorio define ${what} de git en su propia configuración, que ejecutaría un programa: no trabajo en él.`
+  await rejectLocalConfig(git, project, FILTERS, rejected('un filtro'), signal)
+  await rejectLocalConfig(git, project, HOOKS, rejected('un hook'), signal)
 }
 
 /** Desde aquí git respeta `GIT_NO_LAZY_FETCH`: antes, un repositorio hostil podía lanzar un programa al leerlo. */
@@ -84,6 +92,6 @@ export async function headCommit(git: Git, project: string, signal: AbortSignal)
   const notRepo = 'Por ahora solo trabajo en la raíz de un repositorio git, y esa carpeta no lo es.'
   const top = await ask(['rev-parse', '--show-toplevel'], notRepo)
   if (fold(realpathSync.native(top)) !== fold(realpathSync.native(project))) refuse(notRepo)
-  await rejectLocalFilters(git, project, signal)
+  await rejectLocalPrograms(git, project, signal)
   return ask(['rev-parse', '--verify', 'HEAD^{commit}'], 'Ese repositorio todavía no tiene ningún commit.')
 }

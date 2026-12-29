@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { approvalSchema, createOrder, newOrderSchema, orderSchema, payloadHash } from './order.js'
+import { approvalSchema, createOrder, newOrderSchema, orderSchema, parseGitRequest, payloadHash } from './order.js'
 
 // core no usa Node: el sha256 llega de fuera. Aquí basta con ver qué texto recibe.
 const sha256 = (text: string) => `sha256(${text})`
@@ -82,5 +82,25 @@ describe('esquemas de lectura', () => {
 
   it('rechazan un estado desconocido', () => {
     expect(orderSchema.safeParse({ status: 'otro' }).success).toBe(false)
+  })
+})
+
+describe('parseGitRequest', () => {
+  it.each<[string, ReturnType<typeof parseGitRequest>]>([
+    ['/commit arregla el saludo', { kind: 'commit', message: 'arregla el saludo' }],
+    ['  /commit   -x # no es comentario  ', { kind: 'commit', message: '-x # no es comentario' }],
+    ['/commit uno\n\ndos\n', { kind: 'commit', message: 'uno\n\ndos' }],
+    ['/COMMIT x', { kind: 'commit', message: 'x' }],
+    ['/push', { kind: 'push' }],
+    ['/Push ', { kind: 'push' }],
+    ['/commit', { kind: 'invalido', reason: 'sin_mensaje' }],
+    ['/commit a\u0000b', { kind: 'invalido', reason: 'mensaje_no_guardable' }],
+    ['/push --force', { kind: 'invalido', reason: 'push_con_texto' }],
+    ['/push\nmain', { kind: 'invalido', reason: 'push_con_texto' }],
+    ['haz /commit de todo', { kind: 'trabajo' }],
+    ['/commitear esto', { kind: 'trabajo' }],
+    ['cambia el saludo', { kind: 'trabajo' }],
+  ])('%j', (request, expected) => {
+    expect(parseGitRequest(request)).toEqual(expected)
   })
 })

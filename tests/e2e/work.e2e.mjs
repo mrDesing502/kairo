@@ -1,4 +1,5 @@
 // Pedir desde la CLI, preparar con un Claude falso, ver el diff, aprobar y encontrar el cambio aplicado.
+// Después, commit y push a un remoto local, sin Claude.
 import { createClient } from '@supabase/supabase-js'
 import { execFileSync, execSync, spawn } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
@@ -82,6 +83,8 @@ async function work(mark, run = greet) {
     gitEnv,
     tempDir: base,
     run,
+    // Solo la prueba: la CLI nunca admite un remoto local.
+    allowLocalRemote: true,
   })
   const worker = createWorker({
     queue: createSupabaseQueue(queueClient(client)),
@@ -171,5 +174,41 @@ describe('trabajo en un proyecto con el Supabase local', () => {
     expect(git('rev-parse', 'HEAD')).toBe(head)
     expect(git('status', '--porcelain')).toContain('saludo.txt')
     expect(await cli([...signIn, '/ordenes'])).toContain('Quedan sin commit')
+  })
+})
+
+const neverClaude = async () => {
+  throw new Error('Un commit o un push no llaman a Claude.')
+}
+
+describe('commit y push con el Supabase local', () => {
+  it('/commit, /aprobar, /push y /aprobar dejan la rama en el remoto', async () => {
+    const remote = join(base, 'remoto.git')
+    git('init', '-q', '--bare', '-b', 'main', remote)
+    git('remote', 'add', 'origin', remote)
+    git('push', '-q', 'origin', 'main')
+    git('checkout', '-q', '-b', 'feature/saludo')
+    const head = git('rev-parse', 'HEAD')
+
+    expect(await cli([...signIn, '/commit @juguete feat: saluda por la tarde', '/sync'])).toContain('Orden anotada')
+    await work('aprobacion-pedida en espera', neverClaude)
+    expect(git('rev-parse', 'HEAD')).toBe(head)
+    const commit = await cli([...signIn, '/aprobar', 'sí'])
+    expect(commit).toContain('| feat: saluda por la tarde')
+    expect(commit).toContain('| +buenas')
+    expect(commit).toContain('Aprobada')
+    await work('orden-terminada hecha', neverClaude)
+    expect(git('rev-parse', 'HEAD^')).toBe(head)
+    expect(git('log', '-1', '--format=%s').trim()).toBe('feat: saluda por la tarde')
+    expect(git('status', '--porcelain')).toBe('')
+
+    expect(await cli([...signIn, '/push @juguete', '/sync'])).toContain('Orden anotada')
+    await work('aprobacion-pedida en espera', neverClaude)
+    const push = await cli([...signIn, '/aprobar', 'sí'])
+    expect(push).toContain('feat: saluda por la tarde')
+    expect(push).toContain('la rama no existe todavía')
+    expect(push).toContain('Aprobada')
+    await work('orden-terminada hecha', neverClaude)
+    expect(git('--git-dir', remote, 'rev-parse', 'refs/heads/feature/saludo')).toBe(git('rev-parse', 'HEAD'))
   })
 })

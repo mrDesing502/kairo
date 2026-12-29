@@ -25,7 +25,7 @@ export type Changes = z.infer<typeof changesSchema>
 
 export const previewTooBig = (preview: unknown) => Buffer.byteLength(JSON.stringify(preview)) > MAX_PREVIEW_BYTES
 
-const TOO_BIG = 'El cambio es demasiado grande para aprobarlo (más de 512 KB). Pide algo más pequeño.'
+export const TOO_BIG = 'El cambio es demasiado grande para aprobarlo (más de 512 KB). Pide algo más pequeño.'
 
 const decode = (bytes: Uint8Array) => {
   try {
@@ -37,7 +37,7 @@ const decode = (bytes: Uint8Array) => {
   return refuse('El cambio incluye algo que no es texto UTF-8 (o es binario): no lo puedo mostrar entero.')
 }
 
-const nulList = (bytes: Buffer) => bytes.toString('utf8').split('\u0000').filter(Boolean)
+export const nulList = (bytes: Buffer) => bytes.toString('utf8').split('\u0000').filter(Boolean)
 
 const REGULAR = ['100644', '100755']
 
@@ -53,7 +53,7 @@ function checkModes(before: string, after: string) {
 }
 
 /** Ningún archivo tocado puede pasar por un filtro de git. */
-async function rejectFiltered(git: Git, dir: string, files: string[], signal: AbortSignal): Promise<void> {
+export async function rejectFiltered(git: Git, dir: string, files: string[], signal: AbortSignal): Promise<void> {
   // Por la entrada: cientos de rutas no caben en la línea de órdenes de Windows.
   const input = files.map((file) => `${file}\u0000`).join('')
   const attributes = nulList(await git(dir, ['check-attr', '-z', '--stdin', 'filter'], { signal, input }))
@@ -64,11 +64,21 @@ async function rejectFiltered(git: Git, dir: string, files: string[], signal: Ab
 
 /** Lo que Claude cambió en la copia, como un diff contra `base`. `null` si no cambió nada. */
 export async function collectChanges(git: Git, copy: string, base: string, signal: AbortSignal) {
-  const run = (args: string[], maxBytes?: number) => git(copy, args, { signal, maxBytes })
+  const run = (args: string[]) => git(copy, args, { signal })
   const ignored = nulList(await run(['ls-files', '--others', '--ignored', '--exclude-standard', '-z']))
   await run(['add', '-A'])
+  const tree = (await run(['write-tree'])).toString('utf8').trim()
+  return { ...(await treeChanges(git, copy, base, tree, signal)), ignored }
+}
+
+/**
+ * El diff de `base` a `tree`, con las mismas negativas para Claude y para un commit.
+ * Entre árboles y no desde el índice: lo que se muestra es exactamente lo que ese árbol tiene.
+ */
+export async function treeChanges(git: Git, dir: string, base: string, tree: string, signal: AbortSignal) {
+  const run = (args: string[], maxBytes?: number) => git(dir, args, { signal, maxBytes })
   const diff = (extra: string[], maxBytes?: number) =>
-    run(['diff', '--cached', '--no-ext-diff', '--no-textconv', '--no-renames', '--no-color', '--ignore-submodules=none', ...extra, base, '--'], maxBytes)
+    run(['diff', '--no-ext-diff', '--no-textconv', '--no-renames', '--no-color', '--ignore-submodules=none', ...extra, base, tree, '--'], maxBytes)
 
   const raw = nulList(await diff(['--raw', '-z']))
   const files: string[] = []
@@ -77,15 +87,15 @@ export async function collectChanges(git: Git, copy: string, base: string, signa
     checkModes(before, after)
     files.push(raw[index + 1] ?? '')
   }
-  if (files.length === 0) return { files, patch: null, ignored }
+  if (files.length === 0) return { files, patch: null }
   if (files.length > 2000) refuse(TOO_BIG)
   if (nulList(await diff(['--numstat', '-z'])).some((line) => line.startsWith('-\t'))) {
     refuse('El cambio incluye un archivo binario: no lo puedo mostrar, así que no se aplica.')
   }
-  await rejectFiltered(git, copy, files, signal)
+  await rejectFiltered(git, dir, files, signal)
   try {
     const patch = await diff(['--full-index', '-U3', '--src-prefix=a/', '--dst-prefix=b/', '--no-relative'], MAX_DIFF_BYTES)
-    return { files, patch: decode(patch), ignored }
+    return { files, patch: decode(patch) }
   } catch (error) {
     if (error instanceof GitError && error.reason === 'salida') refuse(TOO_BIG)
     throw error
@@ -94,6 +104,21 @@ export async function collectChanges(git: Git, copy: string, base: string, signa
 
 const INVALID = 'El diff no es válido: no se aplica nada.'
 const fold = (path: string) => (process.platform === 'linux' ? path : path.normalize('NFC').toLowerCase())
+
+/** Cada ruta, comprobada para escribir en el proyecto. */
+export function checkFiles(project: string, files: string[], check: Checker): void {
+  for (const file of files) {
+    // Antes de unir: `join` resolvería los `..` y los escondería.
+    if (file.split(/[\\/]/).some((part) => part === '..' || part === '' || part === '.')) refuse(INVALID)
+    const path = join(project, file)
+    const checked = check(path, 'escribir')
+    if (!checked.allowed) refuse(`No se puede escribir en «${file}». ${checked.reason}`)
+    // Si la ruta real es otra, pasa por un enlace.
+    if (fold(checked.real) !== fold(resolve(path)) || lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink()) {
+      refuse(`«${file}» pasa por un enlace: no se aplica.`)
+    }
+  }
+}
 
 /**
  * Las rutas que tocaría el PROPIO diff, comprobadas una a una para escribir en el proyecto.
@@ -133,17 +158,7 @@ export async function patchFiles(git: Git, project: string, diff: string, check:
   if (!same(before) && !same(before.toReversed())) {
     refuse('El diff renombra o copia un archivo sin declararlo: no se aplica.')
   }
-  for (const file of files) {
-    // Antes de unir: `join` resolvería los `..` y los escondería.
-    if (file.split(/[\\/]/).some((part) => part === '..' || part === '' || part === '.')) refuse(INVALID)
-    const path = join(project, file)
-    const checked = check(path, 'escribir')
-    if (!checked.allowed) refuse(`No se puede escribir en «${file}». ${checked.reason}`)
-    // Si la ruta real es otra, pasa por un enlace.
-    if (fold(checked.real) !== fold(resolve(path)) || lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink()) {
-      refuse(`«${file}» pasa por un enlace: no se aplica.`)
-    }
-  }
+  checkFiles(project, files, check)
   await rejectFiltered(git, project, files, signal)
   return files
 }

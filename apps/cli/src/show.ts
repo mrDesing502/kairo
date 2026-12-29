@@ -1,4 +1,4 @@
-import { changesSchema } from '@kairo/agent'
+import { changesSchema, commitSchema, pushSchema } from '@kairo/agent'
 
 /** Todo lo que no se ve o mueve el texto: controles, formato, espacios raros y rellenos en blanco. */
 const UNSEEN = String.raw`(?![\n ])[\p{C}\p{Z}\p{Default_Ignorable_Code_Point}\u2800]`
@@ -88,21 +88,66 @@ export function renderChanges(preview: unknown, indent: string): string[] | null
   const parsed = changesSchema.safeParse(preview)
   if (!parsed.success) return null
   const { proyecto, carpeta, base, avisos, archivos, resumen, diff } = parsed.data
-  const block = (text: string, line: (value: string) => string) => text.split('\n').map((each) => `  | ${line(each)}`)
-  return [
+  return indented(indent, [
     `Proyecto: ${quoted(proyecto)}`,
     // Sin comillas, como en /carpetas: en Windows saldrían las barras dobladas.
     `Carpeta: ${visible(carpeta)}`,
     `Base: ${base}`,
-    ...(avisos.length > 0 ? ['Avisos:', ...avisos.map((each) => `  - ${quoted(each)}`)] : []),
-    `Archivos (${archivos.length}):`,
-    ...archivos.map((each) => `  - ${quoted(each)}`),
+    ...warnings(avisos),
+    ...named(archivos),
     'Resumen de Claude (lo escribió él; lo que se aplica es el diff):',
-    ...block(resumen, diffLine),
+    ...block(resumen),
     'Diff completo:',
-    ...block(diff.replace(/\n$/, ''), diffLine),
-  ].flatMap((line) => wrap(`${indent}${line}`))
+    ...block(diff.replace(/\n$/, '')),
+  ])
 }
+
+/** El commit que se hará. Como `renderChanges`: `null` si no tiene esa forma. */
+export function renderCommit(preview: unknown, indent: string): string[] | null {
+  const parsed = commitSchema.safeParse(preview)
+  if (!parsed.success) return null
+  const { proyecto, carpeta, rama, base, arbol, autor, confirmador, mensaje, archivos, avisos, diff } = parsed.data
+  return indented(indent, [
+    `Proyecto: ${quoted(proyecto)}`,
+    `Carpeta: ${visible(carpeta)}`,
+    `Rama: ${quoted(rama)}`,
+    `Base: ${base}`,
+    `Árbol: ${arbol}`,
+    `Autor: ${quoted(autor)}`,
+    `Confirmador: ${quoted(confirmador)}`,
+    ...warnings(avisos),
+    'Mensaje:',
+    ...block(mensaje),
+    ...named(archivos),
+    'Diff completo:',
+    ...block(diff.replace(/\n$/, '')),
+  ])
+}
+
+/** Lo que se subirá y a dónde. */
+export function renderPush(preview: unknown, indent: string): string[] | null {
+  const parsed = pushSchema.safeParse(preview)
+  if (!parsed.success) return null
+  const { proyecto, carpeta, url, rama, commit, remoto, commits, archivos, avisos } = parsed.data
+  return indented(indent, [
+    `Proyecto: ${quoted(proyecto)}`,
+    `Carpeta: ${visible(carpeta)}`,
+    // Sin comillas, como la carpeta: ahí es donde hay que mirar.
+    `URL: ${visible(url)}`,
+    `Rama: ${quoted(rama)}`,
+    `Commit: ${commit}`,
+    `En el remoto: ${remoto ?? 'la rama no existe todavía'}`,
+    ...warnings(avisos),
+    `Commits (${commits.length}), el más antiguo primero:`,
+    ...commits.map((each) => `  - ${each.hash} ${quoted(each.asunto)}`),
+    ...named(archivos),
+  ])
+}
+
+const indented = (indent: string, lines: string[]) => lines.flatMap((line) => wrap(`${indent}${line}`))
+const block = (text: string) => text.split('\n').map((each) => `  | ${diffLine(each)}`)
+const warnings = (list: string[]) => (list.length > 0 ? ['Avisos:', ...list.map((each) => `  - ${quoted(each)}`)] : [])
+const named = (files: string[]) => [`Archivos (${files.length}):`, ...files.map((each) => `  - ${quoted(each)}`)]
 
 type FileTotal = { header: string; before?: string; after?: string; added: number; removed: number; hunks: number }
 
@@ -164,7 +209,8 @@ function totals(lines: string[]): FileTotal[] {
 
 /** El resumen que acompaña a la pregunta, sacado del diff y no de lo que la vista previa declara. */
 export function renderTotals(preview: unknown, indent: string): string[] {
-  const parsed = changesSchema.safeParse(preview)
+  const changes = changesSchema.safeParse(preview)
+  const parsed = changes.success ? changes : commitSchema.safeParse(preview)
   if (!parsed.success) return []
   const lines = parsed.data.diff.replace(/\n$/, '').split('\n')
   const files = totals(lines)

@@ -89,6 +89,8 @@ Rutina: /iniciar-dia · /prioridades · /cierre
 Órdenes para que trabajen tus computadoras:
   /pedir [correo:|documento:|evento:] [@proyecto] <texto>
     Claude trabaja en @proyecto: una carpeta aprobada con git
+  /commit @proyecto <mensaje> · /push @proyecto
+    Los hace Kairo, sin Claude, y solo tras /aprobar
   /trabajo [pausar | seguir]
   /ordenes · /aprobar · /rechazar · /cancelar <id> · /confirmar <id>
 Permisos de este equipo:
@@ -345,6 +347,11 @@ export function createApp(deps: AppDeps) {
       case '/pedir':
         // Sin partir por espacios: el pedido se guarda como se escribió.
         return ordersReply(await orders.create(line.slice(name.length).trim()))
+      case '/commit':
+        // El mensaje, tal como se escribió.
+        return ordersReply(await orders.commit(line.slice(name.length).trim()))
+      case '/push':
+        return ordersReply(await orders.push(line.slice(name.length).trim()))
       case '/ordenes':
         return ordersReply(await orders.list())
       case '/aprobar':

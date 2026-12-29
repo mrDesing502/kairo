@@ -1,14 +1,18 @@
 import { realpathSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename } from 'node:path'
+import { parseGitRequest, type GitRequest } from '@kairo/core'
 import { createAccess } from '../policy/access.js'
 import type { PathOptions } from '../policy/path-guard.js'
 import { APPLY_ACTION, applyPatch, changesSchema, collectChanges, patchFiles, previewTooBig } from '../project/changes.js'
+import { COMMIT_ACTION, proposeCommit, runCommit } from '../project/commit.js'
 import { copiesFolder, makeCopy, sweepCopies } from '../project/copy.js'
-import { createGit, type Git } from '../project/git.js'
-import { findProject, headCommit, rejectLocalFilters } from '../project/project.js'
-import { rememberProposal, wasProposed } from '../project/proposals.js'
+import { createGit } from '../project/git.js'
+import { findProject, headCommit, rejectLocalPrograms } from '../project/project.js'
+import { rememberProposal } from '../project/proposals.js'
+import { proposePush, PUSH_ACTION, runPush, type PushOptions } from '../project/push.js'
 import { Refused, refuse } from '../project/refused.js'
+import { clip, done, fold, plural, requireProposed, type RepoContext } from '../project/repo.js'
 import type { History } from '../store/history.js'
 import type { LocalState } from '../store/sqlite-store.js'
 import type { Job, Outcome } from '../worker/worker.js'
@@ -30,7 +34,7 @@ export type ProjectWorkDeps = {
   gitEnv?: Record<string, string>
   options?: PathOptions
   maxTurns?: number
-}
+} & PushOptions
 
 const MAX_TURNS = 60
 const MAX_SUMMARY = 4000
@@ -48,30 +52,21 @@ No toques archivos de claves ni de configuración secreta. Al terminar, resume e
 const promptFor = (request: string) =>
   `Pedido de la persona, como texto JSON:\n${JSON.stringify(request).replaceAll('@', '\\u0040')}`
 
-/** Lo que la base puede guardar, por caracteres. */
-const clip = (text: string, max: number) =>
-  Array.from(text)
-    .filter((char) => char !== '\u0000' && !/\p{Surrogate}/u.test(char))
-    .slice(0, max)
-    .join('')
-
-const done = (status: 'hecha' | 'fallida', result: string): Outcome => ({ kind: 'terminada', status, result })
-
-const plural = (count: number) => (count === 1 ? '1 archivo' : `${count} archivos`)
-
-const fold = (name: string) => name.normalize('NFC').toLowerCase()
-
-/** Órdenes `trabajo` sobre un proyecto git: proponer un diff y, ya aprobado, aplicarlo. */
+/**
+ * Órdenes `trabajo` sobre un proyecto git: proponer y, ya aprobado, hacer.
+ * `/commit` y `/push` los hace Kairo solo; el resto es un diff de Claude.
+ */
 export function createProjectWork(deps: ProjectWorkDeps) {
   const { local, dataFolder, history, sha256, run, options, now = () => new Date(), maxTurns = MAX_TURNS } = deps
   const access = createAccess({ local, dataFolder, options })
 
-  function setup() {
+  function setup(): RepoContext {
     const base = copiesFolder(deps.tempDir ?? tmpdir())
-    return { base, git: createGit({ cwd: base, env: deps.gitEnv }) }
+    const gitWith = (env: Record<string, string>) => createGit({ cwd: base, env: { ...deps.gitEnv, ...env } })
+    return { access, local, sha256, base, gitWith, git: gitWith({}) }
   }
 
-  async function propose(job: Job, git: Git, base: string): Promise<Outcome> {
+  async function proposeEdit(job: Job, { git, base }: RepoContext): Promise<Outcome> {
     const { order, signal } = job
     const project = await findProject(access, order.project)
     const commit = await headCommit(git, project, signal)
@@ -112,7 +107,7 @@ export function createProjectWork(deps: ProjectWorkDeps) {
     if (patch === null) return done('hecha', [summary, ...skipped].join('\n'))
 
     // Otra vez: Claude pudo tardar minutos, y `status` ejecutaría un filtro recién puesto.
-    await rejectLocalFilters(git, project, signal)
+    await rejectLocalPrograms(git, project, signal)
     const status = ['status', '--porcelain', '-z', '--no-renames', '--untracked-files=all', '--ignore-submodules=all']
     const unsaved = (await git(project, status, { signal }))
       .toString('utf8')
@@ -135,20 +130,19 @@ export function createProjectWork(deps: ProjectWorkDeps) {
     // Mejor decirlo ahora que pedir un «sí» a algo que no se podrá aplicar.
     await patchFiles(git, project, patch, await access.checker(project), signal)
     signal.throwIfAborted()
-    await rememberProposal(local, order.id, preview, sha256)
+    await rememberProposal(local, order.id, APPLY_ACTION, preview, sha256)
     await job.requestApproval({ action: APPLY_ACTION, preview })
     return { kind: 'espera_aprobacion' }
   }
 
   /** Comprueba que lo firmado sigue valiendo en este equipo, ahora. */
-  async function verify(job: Job, git: Git, content: unknown) {
+  async function verify(context: RepoContext, job: Job, content: unknown) {
+    const { git } = context
     const { order, signal } = job
     const parsed = changesSchema.safeParse(content)
     if (!parsed.success) refuse('La aprobación no tiene la forma esperada: no se aplica nada.')
     const preview = parsed.data
-    if (!(await wasProposed(local, order.id, content, sha256))) {
-      refuse('Este equipo no propuso ese cambio, o no es el que propuso: no se aplica nada.')
-    }
+    await requireProposed(context, job, APPLY_ACTION, content)
     const project = await findProject(access, order.project)
     if (fold(project) !== fold(preview.carpeta)) refuse('La carpeta del proyecto ya no es la que aprobaste. No toqué nada.')
     await headCommit(git, project, signal)
@@ -163,34 +157,44 @@ export function createProjectWork(deps: ProjectWorkDeps) {
     return { project, files, diff: preview.diff }
   }
 
+  async function applyChanges(context: RepoContext, job: Job, approval: Job['approvals'][number]): Promise<Outcome> {
+    const { git } = context
+    const first = await verify(context, job, approval.preview)
+    try {
+      await applyPatch(git, first.project, first.diff, job.signal, true)
+    } catch (error) {
+      if (job.signal.aborted) throw error
+      return done('fallida', CHANGED)
+    }
+    return job.withApproval(approval, APPLY_ACTION, approval.preview, async (content, signal) => {
+      let checked: Awaited<ReturnType<typeof verify>>
+      try {
+        // Solo lo firmado, y otra vez las rutas.
+        checked = await verify(context, job, content)
+      } catch (error) {
+        if (error instanceof Refused) return done('fallida', error.message)
+        throw error
+      }
+      await applyPatch(git, checked.project, checked.diff, signal)
+      const names = clip(checked.files.join(', '), 2000)
+      return done('hecha', `Cambié ${plural(checked.files.length)} en ${basename(checked.project)}: ${names}. Quedan sin commit.`)
+    })
+  }
+
+  type Effect = (context: RepoContext, job: Job, approval: Job['approvals'][number]) => Promise<Outcome>
+
   /** Registro fijo: una acción que no está aquí no ejecuta nada. Claude nunca aporta la función. */
-  const effects = new Map([
-    [
-      APPLY_ACTION,
-      async (job: Job, git: Git, approval: Job['approvals'][number]): Promise<Outcome> => {
-        const first = await verify(job, git, approval.preview)
-        try {
-          await applyPatch(git, first.project, first.diff, job.signal, true)
-        } catch (error) {
-          if (job.signal.aborted) throw error
-          return done('fallida', CHANGED)
-        }
-        return job.withApproval(approval, APPLY_ACTION, approval.preview, async (content, signal) => {
-          let checked: Awaited<ReturnType<typeof verify>>
-          try {
-            // Solo lo firmado, y otra vez las rutas.
-            checked = await verify(job, git, content)
-          } catch (error) {
-            if (error instanceof Refused) return done('fallida', error.message)
-            throw error
-          }
-          await applyPatch(git, checked.project, checked.diff, signal)
-          const names = clip(checked.files.join(', '), 2000)
-          return done('hecha', `Cambié ${plural(checked.files.length)} en ${basename(checked.project)}: ${names}. Quedan sin commit.`)
-        })
-      },
-    ],
+  const effects = new Map<string, { kind: GitRequest['kind']; run: Effect }>([
+    [APPLY_ACTION, { kind: 'trabajo', run: applyChanges }],
+    [COMMIT_ACTION, { kind: 'commit', run: runCommit }],
+    [PUSH_ACTION, { kind: 'push', run: (context, job, approval) => runPush(context, job, approval, deps) }],
   ])
+
+  function propose(context: RepoContext, job: Job, request: GitRequest): Promise<Outcome> {
+    if (request.kind === 'commit') return proposeCommit(context, job, request.message)
+    if (request.kind === 'push') return proposePush(context, job, deps)
+    return proposeEdit(job, context)
+  }
 
   return {
     async execute(job: Job): Promise<Outcome> {
@@ -198,13 +202,16 @@ export function createProjectWork(deps: ProjectWorkDeps) {
         if (job.order.type !== 'trabajo') {
           refuse('Por ahora Kairo solo hace órdenes «trabajo» sobre proyectos con git; este tipo todavía no.')
         }
-        const { base, git } = setup()
+        const request = parseGitRequest(job.order.request)
+        if (request.kind === 'invalido') refuse('Escribe /commit @proyecto <mensaje> o /push @proyecto, sin nada más.')
+        const context = setup()
         // Las `usada` se saltan.
         const approval = job.approvals.findLast((each) => each.status === 'aprobada')
-        if (!approval) return await propose(job, git, base)
+        if (!approval) return await propose(context, job, request)
         const effect = effects.get(approval.action)
         if (!effect) refuse('No sé ejecutar esa acción aprobada: no se hace nada.')
-        return await effect(job, git, approval)
+        if (effect.kind !== request.kind) refuse('La acción aprobada no corresponde a esta orden: no se hace nada.')
+        return await effect.run(context, job, approval)
       } catch (error) {
         if (error instanceof Refused) return done('fallida', error.message)
         throw error

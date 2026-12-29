@@ -646,3 +646,49 @@ describe('CLI · aprobar un cambio largo', () => {
     expect(summary.trimEnd().split('\n').at(-1)).toContain('¿Aprobar?')
   })
 })
+
+describe('CLI · commit y push', () => {
+  it('/commit y /push anotan una orden trabajo de este equipo', async () => {
+    const { say, outbox } = setup()
+    expect(await say('/commit @kairo arregla   el saludo # ya')).toContain('Orden anotada')
+    expect(await say('/push @kairo')).toContain('Orden anotada')
+    expect(await outbox.pending()).toMatchObject([
+      { type: 'trabajo', project: 'kairo', request: '/commit arregla   el saludo # ya', needs: ['claude'], device: 'pc' },
+      { type: 'trabajo', project: 'kairo', request: '/push', device: 'pc' },
+    ])
+  })
+
+  it.each(['/commit', '/commit arregla', '/commit @kairo', '/push', '/push kairo', '/push @kairo --force', '/push @kairo main'])(
+    '«%s» explica el uso y no crea la orden',
+    async (line) => {
+      const { say, outbox } = setup()
+      expect(await say(line)).toContain(`${line.split(' ')[0]} @proyecto`)
+      expect(await outbox.pending()).toEqual([])
+    },
+  )
+
+  it('la ayuda los incluye', async () => {
+    const help = await setup().say('/ayuda')
+    expect(help).toContain('/commit @proyecto <mensaje>')
+    expect(help).toContain('/push @proyecto')
+  })
+
+  it.each([
+    ['hacer-commit', {
+      proyecto: 'juguete', carpeta: 'C:\\dev\\juguete', rama: 'feature/x', base: 'a'.repeat(40), arbol: 'b'.repeat(40),
+      autor: 'Ana <a@example.com>', confirmador: 'Ana <a@example.com>', mensaje: 'saludo', archivos: ['a.txt'], avisos: [],
+      diff: 'diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-x\n+y\n',
+    }, ['Mensaje:', '| saludo', 'En el diff: 1 archivo, +1 −1']],
+    ['hacer-push', {
+      proyecto: 'juguete', carpeta: 'C:\\dev\\juguete', url: 'git@github.com:a/b.git', rama: 'feature/x',
+      commit: 'c'.repeat(40), remoto: null, commits: [{ hash: 'c'.repeat(40), asunto: 'uno' }], archivos: ['a.txt'], avisos: [],
+    }, ['URL: git@github.com:a/b.git', 'Commits (1)']],
+  ])('/aprobar presenta %s', async (action, preview, expected) => {
+    const approval = anApproval({ action, preview, payloadHash: payloadHash(action, preview, sha256) })
+    const { say } = await withQueue(undefined, [approval])
+    const shown = await say('/aprobar')
+    for (const each of expected) expect(shown).toContain(each)
+    expect(shown).not.toContain('"proyecto":')
+    expect(shown.trimEnd().split('\n').at(-1)).toContain('¿Aprobar?')
+  })
+})

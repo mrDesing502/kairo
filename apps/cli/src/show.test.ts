@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { render, renderChanges } from './show.js'
+import { render, renderChanges, renderCommit, renderPush, renderTotals } from './show.js'
 
 const columns = (line: string) =>
   Array.from(line).reduce((sum, char) => sum + ((char.codePointAt(0) ?? 0) >= 0x1100 && char !== '↳' ? 2 : 1), 0)
@@ -81,5 +81,67 @@ describe('renderChanges', () => {
   it('con campos de más o de menos no lo interpreta', () => {
     expect(renderChanges({ ...preview, escondido: 'x' }, '')).toBeNull()
     expect(renderChanges({ diff: 'x' }, '')).toBeNull()
+  })
+})
+
+describe('renderCommit y renderPush', () => {
+  const commit = {
+    proyecto: 'juguete',
+    carpeta: 'C:\\dev\\juguete',
+    rama: 'feature/x',
+    base: 'a'.repeat(40),
+    arbol: 'b'.repeat(40),
+    autor: 'Ana <a@example.com>',
+    confirmador: 'Eva <e@example.com>',
+    mensaje: '-m # título\n\nDiff completo:\u202e',
+    archivos: ['a.py'],
+    avisos: ['Los hooks no corren.'],
+    diff: 'diff --git a/a.py b/a.py\n--- a/a.py\n+++ b/a.py\n@@ -1 +1 @@\n-x\n+y\n',
+  }
+  const push = {
+    proyecto: 'juguete',
+    carpeta: 'C:\\dev\\juguete',
+    url: 'git@github.com:ana/juguete.git',
+    rama: 'feature/x',
+    commit: 'c'.repeat(40),
+    remoto: null,
+    commits: [{ hash: 'd'.repeat(40), asunto: 'uno\u001b[2J' }, { hash: 'c'.repeat(40), asunto: 'dos' }],
+    archivos: ['a.py', 'b\u202e.py'],
+    avisos: [],
+  }
+  const inOrder = (text: string, names: string[]) => {
+    // Al principio de línea: el mensaje puede llevar esos mismos textos.
+    const found = names.map((each) => `\n${text}`.indexOf(`\n  ${each}`))
+    expect(found).not.toContain(-1)
+    expect(found).toEqual([...found].sort((a, b) => a - b))
+  }
+
+  it('el commit se ve entero, en orden fijo y con el diff al final', () => {
+    const lines = renderCommit(commit, '  ') ?? []
+    const text = joined(lines)
+    inOrder(text, ['Proyecto:', 'Carpeta:', 'Rama:', 'Base:', 'Árbol:', 'Autor:', 'Confirmador:', 'Avisos:', 'Mensaje:', 'Archivos (1):', 'Diff completo:'])
+    expect(text).toContain('| -m # título')
+    expect(text).toContain('| Diff completo:\\u{202e}')
+    expect(text).toContain('| +y')
+    for (const line of lines) expect(columns(line)).toBeLessThanOrEqual(76)
+    expect(renderTotals(commit, '').join('\n')).toContain('1 archivo, +1 −1')
+  })
+
+  it('el push muestra la URL, los commits y los archivos, sin poder engañar', () => {
+    const lines = renderPush(push, '  ') ?? []
+    const text = joined(lines)
+    inOrder(text, ['Proyecto:', 'Carpeta:', 'URL:', 'Rama:', 'Commit:', 'En el remoto:', 'Commits (2)', 'Archivos (2)'])
+    expect(text).toContain('URL: git@github.com:ana/juguete.git')
+    expect(text).toContain('no existe todavía')
+    expect(text).toContain(`${'d'.repeat(40)} "uno\\u001b[2J"`)
+    expect(text).toContain('\\u{202e}')
+    expect(text).not.toContain('\u001b')
+    expect(joined(renderPush({ ...push, remoto: 'e'.repeat(40) }, '') ?? [])).toContain('e'.repeat(40))
+  })
+
+  it('con campos de más o de menos no se interpretan', () => {
+    expect(renderCommit({ ...commit, escondido: 'x' }, '')).toBeNull()
+    expect(renderPush({ ...push, escondido: 'x' }, '')).toBeNull()
+    expect(renderPush(commit, '')).toBeNull()
   })
 })
