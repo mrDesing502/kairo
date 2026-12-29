@@ -45,7 +45,8 @@ export interface OrderQueue {
     preview: unknown
     payloadHash: string
   }): Promise<void>
-  resolveApproval(id: string, approve: boolean): Promise<void>
+  /** `proof`: la de la clave de comandos, al aprobar desde otro equipo. */
+  resolveApproval(id: string, approve: boolean, proof?: string): Promise<void>
   useApproval(id: string, claimToken: string, payloadHash: string): Promise<void>
   finish(id: string, claimToken: string, status: 'hecha' | 'fallida', result: string | null): Promise<void>
   /** Suelta la reserva sin cerrar. Con efectos queda `por_revisar` en vez de volver a la cola. */
@@ -135,8 +136,8 @@ function toOrder(row: unknown): Order | null {
 function toApproval(row: unknown): Approval | null {
   const parsed = object.safeParse(row)
   if (!parsed.success) return null
-  const { id, order_id, action, preview, payload_hash, status } = parsed.data
-  const approval = approvalSchema.safeParse({ id, orderId: order_id, action, preview, payloadHash: payload_hash, status })
+  const { id, order_id, action, preview, payload_hash, status, proof } = parsed.data
+  const approval = approvalSchema.safeParse({ id, orderId: order_id, action, preview, payloadHash: payload_hash, status, proof })
   return approval.success ? approval.data : null
 }
 
@@ -144,6 +145,8 @@ const claimRows = z.array(z.looseObject({ claim_token: z.guid() }))
 
 const ORDER_COLUMNS = 'id,type,request,project,needs,status,claimed_by,device,not_before,effect_started,result,created_at'
 const APPROVAL_COLUMNS = 'id,order_id,action,preview,payload_hash,status'
+/** Solo quien ejecuta necesita la prueba. */
+const SIGNED_COLUMNS = `${APPROVAL_COLUMNS},proof`
 const OPEN = ['en_cola', 'por_confirmar', 'en_curso', 'espera_aprobacion', 'por_revisar']
 const CLOSED = ['hecha', 'fallida', 'cancelada']
 
@@ -191,8 +194,8 @@ export function createSupabaseQueue(client: QueueClient): OrderQueue {
         p_payload_hash: payloadHash,
       })
     },
-    async resolveApproval(id, approve) {
-      await call('resolve_approval', { p_id: id, p_approve: approve })
+    async resolveApproval(id, approve, proof) {
+      await call('resolve_approval', { p_id: id, p_approve: approve, ...(proof === undefined ? {} : { p_proof: proof }) })
     },
     async useApproval(id, claimToken, payloadHash) {
       await call('use_approval', { p_id: id, p_claim_token: claimToken, p_hash: payloadHash })
@@ -219,7 +222,7 @@ export function createSupabaseQueue(client: QueueClient): OrderQueue {
     async approvalsFor(orderId) {
       const status = [...APPROVAL_STATUSES]
       return rows(
-        { table: 'approvals', columns: APPROVAL_COLUMNS, status, ascending: true, limit: 1000, orderId },
+        { table: 'approvals', columns: SIGNED_COLUMNS, status, ascending: true, limit: 1000, orderId },
         toApproval,
       )
     },

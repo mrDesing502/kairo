@@ -100,7 +100,7 @@ insert into fn values
   ('public.cancel_order(uuid)'),
   ('public.renew_order(uuid,uuid)'),
   ('public.request_approval(uuid,uuid,uuid,text,jsonb,text)'),
-  ('public.resolve_approval(uuid,boolean)'),
+  ('public.resolve_approval(uuid,boolean,text)'),
   ('public.use_approval(uuid,uuid,text)'),
   ('public.finish_order(uuid,uuid,text,text)');
 select ok(not has_function_privilege('anon', sig, 'execute'), 'anon sin ' || sig) from fn;

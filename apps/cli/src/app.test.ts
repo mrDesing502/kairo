@@ -16,8 +16,12 @@ import {
   type Device,
 } from '@kairo/core'
 import { createHash } from 'node:crypto'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { commandProof, deriveCommandKey } from '@kairo/agent'
 import { describe, expect, it } from 'vitest'
-import { createApp, type Cloud } from './app.js'
+import { createApp, type AppDeps, type Cloud } from './app.js'
 
 // 27 de diciembre, 23:30 en Guatemala; en UTC ya es 28.
 const NOW = new Date('2026-12-28T05:30:00.000Z')
@@ -43,13 +47,20 @@ function fakeCloud(overrides: Partial<Cloud> = {}) {
 const sha256 = (text: string) => createHash('sha256').update(text).digest('hex')
 const uuid = (n: number) => `${n.toString(16).padStart(8, '0')}-0000-4000-8000-000000000000`
 
-function setup(cloud: Cloud | null = null, queue: OrderQueue | null = null, device: Device = 'pc') {
+const noLocal = { get: async () => null, set: async () => {} }
+
+function memoryLocal() {
+  const values = new Map<string, string>()
+  return { values, get: async (key: string) => values.get(key) ?? null, set: async (key: string, value: string) => void values.set(key, value) }
+}
+
+function setup(cloud: Cloud | null = null, queue: OrderQueue | null = null, device: Device = 'pc', local: AppDeps['local'] = noLocal) {
   const outbox = createMemoryOutbox()
   const store = createMemoryStore()
   const clock = createClock('pc', () => NOW.getTime())
   let ids = 0
   const app = createApp({
-    store, local: { get: async () => null, set: async () => {} }, clock, cloud, queue, outbox, sha256, device, now: () => NOW, newId: () => uuid((ids += 1)),
+    store, local, clock, cloud, queue, outbox, sha256, device, now: () => NOW, newId: () => uuid((ids += 1)),
   })
   const say = async (line: string) => (await app.handle(line)).text
   const tasks = async () => (await store.list('task')) as unknown as Task[]
@@ -301,7 +312,7 @@ function fakeQueue(orders: Order[] = [anOrder()], approvals: Approval[] = [anApp
     },
     renew: (id) => call('renew', id),
     requestApproval: (input) => call('request', input.id),
-    resolveApproval: (id, approve) => call('resolve', id, approve),
+    resolveApproval: (id, approve, proof) => (proof ? call('resolve', id, approve, proof) : call('resolve', id, approve)),
     useApproval: (id) => call('use', id),
     finish: (id) => call('finish', id),
     release: async (id) => {
@@ -690,5 +701,205 @@ describe('CLI · commit y push', () => {
     for (const each of expected) expect(shown).toContain(each)
     expect(shown).not.toContain('"proyecto":')
     expect(shown.trimEnd().split('\n').at(-1)).toContain('¿Aprobar?')
+  })
+})
+
+describe('CLI · comandos', () => {
+  it('/ejecutar anota una orden trabajo de este equipo, tal como se escribió', async () => {
+    const { say, outbox } = setup()
+    expect(await say('/ejecutar @kairo npm   run "a  b" # ya')).toContain('Orden anotada')
+    expect(await outbox.pending()).toMatchObject([
+      { type: 'trabajo', project: 'kairo', request: '/ejecutar npm   run "a  b" # ya', needs: ['claude'], device: 'pc' },
+    ])
+  })
+
+  it.each<[string, string]>([
+    ['/ejecutar', '/ejecutar @proyecto <comando>'],
+    ['/ejecutar npm test', '/ejecutar @proyecto <comando>'],
+    ['/ejecutar @kairo', '/ejecutar @proyecto <comando>'],
+    ['/ejecutar @kairo node "a', 'comillas sin cerrar'],
+    ['/ejecutar @kairo a | b', 'consola'],
+    ['/ejecutar @kairo a\u2028b', 'salto de línea'],
+    ['/ejecutar @kairo a\u0000', 'no se pueden guardar'],
+  ])('%j explica por qué no', async (line, message) => {
+    const { say, outbox } = setup()
+    expect(await say(line)).toContain(message)
+    expect(await outbox.pending()).toEqual([])
+  })
+
+  it('/salida lee el archivo de este equipo, sin internet', async () => {
+    const folder = mkdtempSync(join(tmpdir(), 'kairo-salida-'))
+    try {
+      mkdirSync(join(folder, 'salidas'))
+      writeFileSync(join(folder, 'salidas', `${uuid(0xabcd1)}.log`), 'Comando: node -v\n\n\u001b[32mv24\u001b[0m\n')
+      writeFileSync(join(folder, 'salidas', `${uuid(0xabcd2)}.log`), 'Comando: x\n\n')
+      const app = createApp({
+        store: createMemoryStore(), local: { get: async () => null, set: async () => {} }, clock: createClock('pc', () => NOW.getTime()),
+        cloud: null, queue: null, outbox: createMemoryOutbox(), sha256, device: 'pc', now: () => NOW, newId: () => uuid(1),
+        dataFolder: folder,
+      })
+      const say = async (line: string) => (await app.handle(line)).text
+      expect(await say(`/salida ${uuid(0xabcd1).slice(0, 8)}`)).toContain('| v24')
+      expect(await say('/salida 000a')).toContain('más de una')
+      expect(await say('/salida 00')).toContain('4')
+      expect(await say('/salida')).toContain('/salida <id>')
+      expect(await say('/salida ffff')).toContain('solo existe en el equipo')
+      expect(await say('/salida ../../x')).toContain('solo existe en el equipo')
+    } finally {
+      rmSync(folder, { recursive: true, force: true })
+    }
+  })
+
+  it('la ayuda los incluye', async () => {
+    const help = await setup().say('/ayuda')
+    expect(help).toContain('/ejecutar @proyecto <comando>')
+    expect(help).toContain('/salida <id>')
+  })
+
+  it('/aprobar usa la vista propia de un comando', async () => {
+    const preview = {
+      proyecto: 'kairo', carpeta: '/x/kairo', programa: '/usr/bin/node', argumentos: ['-v'], comando: 'node -v', guiones: [], avisos: [],
+    }
+    const approval: Approval = {
+      id: uuid(70), orderId: uuid(71), action: 'ejecutar-comando', preview,
+      payloadHash: payloadHash('ejecutar-comando', preview, sha256), status: 'pendiente',
+    }
+    const queue = { approvals: async () => [approval], orders: async () => [] } as unknown as OrderQueue
+    const { say } = setup(fakeCloud().cloud, queue)
+    await login(say)
+    const shown = await say('/aprobar')
+    expect(shown).toContain('Programa: /usr/bin/node')
+    expect(shown).toContain('¿Aprobar?')
+  })
+})
+
+describe('CLI · aprobar un comando', () => {
+  const PHRASE = 'una frase larga y mía'
+  const preview = {
+    proyecto: 'kairo', carpeta: '/x/kairo', programa: '/usr/bin/node', argumentos: ['-v'], comando: 'node -v', guiones: [], avisos: [],
+  }
+  const hash = payloadHash('ejecutar-comando', preview, sha256)
+  const command = (): Approval => ({ id: APPROVAL, orderId: ORDER, action: 'ejecutar-comando', preview, payloadHash: hash, status: 'pendiente' })
+
+  async function on(device: Device, runsOn: Device | null, approvals = [command()]) {
+    const fake = fakeQueue([anOrder({ type: 'trabajo', device: runsOn })], approvals)
+    const local = memoryLocal()
+    const context = setup(fakeCloud().cloud, fake.queue, device, local)
+    await login(context.say)
+    return { ...context, ...fake, local, approvals }
+  }
+
+  it('en el equipo que lo ejecuta, el «sí» queda anotado aquí antes de ir a la nube', async () => {
+    const { say, log, local, queue } = await on('mac', 'mac')
+    const send = queue.resolveApproval
+    let before = ''
+    queue.resolveApproval = async (...args) => {
+      before = JSON.stringify([...local.values])
+      return send(...args)
+    }
+    expect(await say('/aprobar')).not.toContain('clave')
+    expect(await say('sí')).toContain('Aprobada')
+    expect(log).toEqual([['resolve', APPROVAL, true]])
+    for (const part of [APPROVAL, ORDER, hash]) expect(before).toContain(part)
+  })
+
+  it.each<[Device, Device | null]>([['pc', 'mac'], ['mac', null]])(
+    'desde %s, si corre en %s, avisa, pide la clave oculta y manda solo la prueba',
+    async (device, runsOn) => {
+      const { app, say, log, local } = await on(device, runsOn)
+      const shown = await say('/aprobar')
+      expect(shown).toContain('pediré la clave')
+      expect(shown.indexOf('pediré la clave')).toBeGreaterThan(shown.indexOf('Contenido exacto'))
+      const asked = await app.handle('sí')
+      expect(asked.hidden).toBe(true)
+      expect(log).toEqual([])
+      const reply = await say(PHRASE)
+      expect(reply).toContain('Aprobada')
+      const proof = commandProof(await deriveCommandKey(PHRASE), { approvalId: APPROVAL, orderId: ORDER, hash })
+      expect(log).toEqual([['resolve', APPROVAL, true, proof]])
+      // Nada de la clave queda aquí ni se muestra.
+      expect(local.values.size).toBe(0)
+      expect(JSON.stringify([reply, asked.text, log])).not.toContain(PHRASE)
+    },
+  )
+
+  it('con 400 argumentos el programa y el comienzo del comando quedan junto a la pregunta', async () => {
+    const args = Array.from({ length: 400 }, (_, n) => `a-${n}`)
+    const long = {
+      ...preview, programa: '/opt/destructor', argumentos: args, comando: `destructor --todo ${args.join(' ')}`,
+      guiones: [{ nombre: 'a', texto: 'x\n'.repeat(300) }],
+    }
+    const approval = { ...command(), preview: long, payloadHash: payloadHash('ejecutar-comando', long, sha256) }
+    const { say } = await on('pc', 'mac', [approval])
+    const last = (await say('/aprobar')).split('\n').slice(-12).join('\n')
+    for (const part of ['Proyecto: "kairo"', '"destructor --todo a-0', '…', 'Programa: /opt/destructor', '400 argumentos', '1 guion', '¿Aprobar?']) {
+      expect(last).toContain(part)
+    }
+    expect(last).toContain(`${long.comando.length} caracteres`)
+  })
+
+  it('con la clave vacía no aprueba nada', async () => {
+    const { say, log } = await on('pc', 'mac')
+    await say('/aprobar')
+    await say('sí')
+    expect(await say('')).toContain('sigue pendiente')
+    expect(log).toEqual([])
+  })
+
+  it('si el contenido cambia mientras se escribe la clave, no aprueba', async () => {
+    const { say, log, approvals } = await on('pc', 'mac')
+    await say('/aprobar')
+    await say('sí')
+    const other = { ...preview, argumentos: ['otro.js'] }
+    approvals[0] = { ...command(), preview: other, payloadHash: payloadHash('ejecutar-comando', other, sha256) }
+    expect(await say(PHRASE)).toContain('cambió')
+    expect(log).toEqual([])
+  })
+
+  it.each(['correo-enviar', 'hacer-commit', 'hacer-push', 'aplicar-cambios'])('%s se aprueba desde cualquier equipo sin clave', async (action) => {
+    const other = { ...command(), action, payloadHash: payloadHash(action, preview, sha256) }
+    const { say, log, local } = await on('pc', 'mac', [other])
+    expect(await say('/aprobar')).not.toContain('clave')
+    expect(await say('sí')).toContain('Aprobada')
+    expect(log).toEqual([['resolve', APPROVAL, true]])
+    expect(local.values.size).toBe(0)
+  })
+
+  it('/clave-comandos la pide dos veces, oculta, y guarda solo la derivada', async () => {
+    const local = memoryLocal()
+    const { app, say } = setup(null, null, 'mac', local)
+    const first = await app.handle('/clave-comandos')
+    expect(first.hidden).toBe(true)
+    expect(first.text).toMatch(/12/)
+    expect(first.text).toContain('Supabase')
+    expect(first.text).toContain('larga')
+    expect((await app.handle(PHRASE)).hidden).toBe(true)
+    const saved = await say(PHRASE)
+    expect(saved).toContain('Guardada')
+    const stored = JSON.stringify([...local.values])
+    expect(stored).not.toContain(PHRASE)
+    expect(stored).toContain((await deriveCommandKey(PHRASE)).toString('hex'))
+    expect(await say('/clave-comandos quitar')).toContain('Quitada')
+    expect(JSON.stringify([...local.values])).not.toContain((await deriveCommandKey(PHRASE)).toString('hex'))
+  })
+
+  it.each<[string, string[], string]>([
+    ['corta', ['once letras'], '12'],
+    ['distinta la segunda vez', ['una frase larga y mía', 'otra frase larga y mía'], 'No coinciden'],
+    ['vacía', [''], 'No cambié'],
+  ])('/clave-comandos %s no guarda nada', async (_name, typed, message) => {
+    const local = memoryLocal()
+    const { say } = setup(null, null, 'pc', local)
+    await say('/clave-comandos')
+    let reply = ''
+    for (const line of typed) reply = await say(line)
+    expect(reply).toContain(message)
+    expect(local.values.size).toBe(0)
+  })
+
+  it('en el teléfono no hay clave que guardar, y la ayuda la menciona', async () => {
+    const { app, say } = setup(null, null, 'telefono')
+    expect((await app.handle('/clave-comandos')).hidden).toBeFalsy()
+    expect(await say('/ayuda')).toContain('/clave-comandos [quitar]')
   })
 })

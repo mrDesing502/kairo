@@ -1,9 +1,9 @@
 // Pedir desde la CLI, preparar con un Claude falso, ver el diff, aprobar y encontrar el cambio aplicado.
-// Después, commit y push a un remoto local, sin Claude.
+// Después, commit y push a un remoto local y un comando, sin Claude.
 import { createClient } from '@supabase/supabase-js'
 import { execFileSync, execSync, spawn } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import process from 'node:process'
@@ -42,9 +42,9 @@ function localSupabase() {
 const git = (...args) => execFileSync('git', ['-C', project, ...args], { encoding: 'utf8', env: { ...process.env, ...gitEnv } })
 
 /** Un proceso real de la CLI con las órdenes por tubería. */
-function cli(lines) {
+function cli(lines, { device = 'pc', folder = data } = {}) {
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [CLI, '--equipo', 'pc', '--datos', data, '--sin-trabajo'], {
+    const child = spawn(process.execPath, [CLI, '--equipo', device, '--datos', folder, '--sin-trabajo'], {
       env: { ...process.env, SUPABASE_URL: url, SUPABASE_PUBLISHABLE_KEY: key },
       timeout: 60_000,
     })
@@ -178,7 +178,7 @@ describe('trabajo en un proyecto con el Supabase local', () => {
 })
 
 const neverClaude = async () => {
-  throw new Error('Un commit o un push no llaman a Claude.')
+  throw new Error('Un commit, un push o un comando no llaman a Claude.')
 }
 
 describe('commit y push con el Supabase local', () => {
@@ -210,5 +210,70 @@ describe('commit y push con el Supabase local', () => {
     expect(push).toContain('Aprobada')
     await work('orden-terminada hecha', neverClaude)
     expect(git('--git-dir', remote, 'rev-parse', 'refs/heads/feature/saludo')).toBe(git('rev-parse', 'HEAD'))
+  })
+})
+
+describe('comandos con el Supabase local', () => {
+  it('/ejecutar, /aprobar y /salida: la salida no sale del equipo', async () => {
+    writeFileSync(join(project, 'habla.js'), "console.log('SALIDA-' + 'PRIVADA ' + process.argv[2])\n")
+
+    expect(await cli([...signIn, '/ejecutar @juguete node habla.js "a & b"', '/sync'])).toContain('Orden anotada')
+    await work('aprobacion-pedida en espera', neverClaude)
+    const approved = await cli([...signIn, '/aprobar', 'sí'])
+    expect(approved).toContain('Comando pedido:')
+    expect(approved).toContain('- "a & b"')
+    expect(approved).toContain('Aprobada')
+    await work('orden-terminada hecha', neverClaude)
+
+    const listed = await cli([...signIn, '/ordenes'])
+    const [, id] = /\/salida ([0-9a-f]{8})/.exec(listed) ?? []
+    expect(id).toBeDefined()
+    expect(listed).not.toContain('SALIDA-PRIVADA')
+    // Sin entrar: se lee del archivo de este equipo.
+    expect(await cli([`/salida ${id}`])).toContain('| SALIDA-PRIVADA a & b')
+  })
+})
+
+describe('comandos: quién puede decir «sí»', () => {
+  const marker = () => join(project, 'corrio')
+  const ask = () => cli([...signIn, '/ejecutar @juguete node marca.js', '/sync'])
+  const other = { device: 'mac', folder: join(base, 'datos-mac') }
+  const PHRASE = 'frase larga de la prueba completa'
+
+  async function signedClient() {
+    const client = createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } })
+    const { error } = await client.auth.signInWithPassword({ email, password })
+    if (error) throw new Error(`No pude entrar: ${error.message}`)
+    return client
+  }
+
+  it('un «sí» falsificado con la sesión no ejecuta ni gasta la aprobación', async () => {
+    writeFileSync(join(project, 'marca.js'), "require('node:fs').writeFileSync('corrio', 'x')\n")
+    await ask()
+    await work('aprobacion-pedida en espera', neverClaude)
+    const client = await signedClient()
+    const { data: pending } = await client.from('approvals').select('id').eq('status', 'pendiente').eq('action', 'ejecutar-comando')
+    const [{ id }] = pending
+    const { error } = await client.rpc('resolve_approval', { p_id: id, p_approve: true })
+    expect(error).toBeNull()
+    await work('orden-terminada fallida', neverClaude)
+    expect(existsSync(marker())).toBe(false)
+    const { data: after } = await client.from('approvals').select('status').eq('id', id)
+    expect(after).toEqual([{ status: 'aprobada' }])
+  })
+
+  it('con la clave puesta aquí, se aprueba desde otro equipo', async () => {
+    expect(await cli(['/clave-comandos', PHRASE, PHRASE])).toContain('Guardada')
+    await ask()
+    await work('aprobacion-pedida en espera', neverClaude)
+    const approved = await cli([...signIn, '/aprobar', 'sí', PHRASE], other)
+    expect(approved).toContain('pediré la clave')
+    expect(approved).toContain('Aprobada')
+    expect(approved).not.toContain(PHRASE)
+    await work('orden-terminada hecha', neverClaude)
+    expect(existsSync(marker())).toBe(true)
+    const client = await signedClient()
+    const rows = await Promise.all(['approvals', 'orders'].map((table) => client.from(table).select('*')))
+    expect(JSON.stringify(rows)).not.toContain(PHRASE)
   })
 })

@@ -1,7 +1,7 @@
 import {
   createOrder,
   ORDER_TYPES,
-  parseGitRequest,
+  parseWorkRequest,
   payloadHash,
   QueueError,
   RemoteError,
@@ -13,19 +13,31 @@ import {
   type OrderQueue,
   type OrderType,
   type Outbox,
+  type WorkRequest,
 } from '@kairo/core'
-import { APPLY_ACTION, COMMIT_ACTION, PUSH_ACTION } from '@kairo/agent'
-import { oneLine, quoted, render, renderChanges, renderCommit, renderPush, renderTotals, visible, wrap } from './show.js'
+import {
+  APPLY_ACTION, COMMAND_ACTION, commandProof, COMMIT_ACTION, deriveCommandKey, MIN_COMMAND_KEY, PUSH_ACTION, rememberYes,
+  type LocalState,
+} from '@kairo/agent'
+import { oneLine, quoted, render, renderChanges, renderCommand, renderCommandSummary, renderCommit, renderPush, renderTotals, visible, wrap } from './show.js'
 
 /** Preguntas que esperan un «sí». */
 /** `hash`: la firma de lo que se mostró. */
-export type OrderQuestion = { kind: 'aprobar'; approvalId: string; hash: string } | { kind: 'reintentar'; orderId: string }
+export type OrderQuestion =
+  | { kind: 'aprobar'; approvalId: string; hash: string }
+  | { kind: 'reintentar'; orderId: string }
+  | CommandKeyNeeded
 
-export type OrderReply = { text: string; ask?: OrderQuestion }
+/** Un comando que corre en otro equipo: falta la clave para aprobarlo. */
+export type CommandKeyNeeded = { kind: 'clave-comando'; approvalId: string; hash: string }
+
+/** `hidden`: la siguiente línea no debe verse al escribirla. */
+export type OrderReply = { text: string; ask?: OrderQuestion; hidden?: boolean }
 
 type Deps = {
   /** Este equipo. */
   device: Device
+  local: LocalState
   outbox: Outbox
   sha256: (text: string) => string
   now: () => Date
@@ -38,8 +50,18 @@ type Deps = {
 const USAGE = 'Escribe qué pedir: /pedir [correo:|documento:|evento:] [@proyecto] <texto>'
 const COMMIT_USAGE = 'Escribe: /commit @proyecto <mensaje>'
 const PUSH_USAGE = 'Escribe: /push @proyecto (sin nada más; sube la rama actual)'
+const COMMAND_USAGE = 'Escribe: /ejecutar @proyecto <comando>'
+type Invalid = Extract<WorkRequest, { kind: 'invalido' }>['reason']
+/** Por qué no se admite un comando; lo demás es la forma de escribirlo. */
+const COMMAND_ERRORS: Partial<Record<Invalid, string>> = {
+  comillas_sin_cerrar: 'Hay comillas sin cerrar en el comando.',
+  salto_de_linea: 'El comando va en una sola línea, sin salto de línea.',
+  comando_no_guardable: 'El comando tiene caracteres que no se pueden guardar.',
+  operador_de_consola:
+    'No hay consola: no hay tuberías ni encadenado (| & ; < > `). Pide un comando cada vez o pon ese carácter entre comillas.',
+}
 /** La vista propia de cada acción. Si el contenido no tiene su forma exacta, se muestra entero con `render`. */
-const VIEWS = new Map([[APPLY_ACTION, renderChanges], [COMMIT_ACTION, renderCommit], [PUSH_ACTION, renderPush]])
+const VIEWS = new Map([[APPLY_ACTION, renderChanges], [COMMIT_ACTION, renderCommit], [PUSH_ACTION, renderPush], [COMMAND_ACTION, renderCommand]])
 /** Las que llevan diff: junto a la pregunta se repiten sus totales. */
 const WITH_DIFF: string[] = [APPLY_ACTION, COMMIT_ACTION]
 const MIN_REF = 4
@@ -84,7 +106,7 @@ function pick<T>(items: T[], ref: string, idsOf: (item: T) => string[], what: st
   return others.length > 0 ? 'Hay más de una con ese comienzo: escribe más caracteres.' : first
 }
 
-export function createOrderCommands({ device, outbox, sha256, now, newId, syncLater, remote }: Deps) {
+export function createOrderCommands({ device, local, outbox, sha256, now, newId, syncLater, remote }: Deps) {
   /** Hace algo en la nube, explicando por qué no se puede. */
   async function online(work: (queue: OrderQueue) => Promise<OrderReply>): Promise<OrderReply> {
     const queue = await remote()
@@ -150,6 +172,20 @@ export function createOrderCommands({ device, outbox, sha256, now, newId, syncLa
     }
   }
 
+  /** La aprobación, si sigue pendiente y es exactamente la que se mostró; si no, qué decir. */
+  async function shown(queue: OrderQueue, approvalId: string, hash: string): Promise<Approval | string> {
+    // Se relee: lo que se aprueba tiene que ser lo que se mostró.
+    const current = (await queue.approvals()).find((each) => each.id === approvalId)
+    if (!current) return 'No aprobé nada: esa aprobación ya no está pendiente.'
+    if (current.payloadHash !== hash || payloadHash(current.action, current.preview, sha256) !== hash) {
+      return 'No aprobé nada: el contenido cambió desde que lo mostré. Míralo otra vez con /aprobar.'
+    }
+    return current
+  }
+
+  const orderOf = async (queue: OrderQueue, approval: Approval) =>
+    (await queue.orders()).find((each) => each.id === approval.orderId)
+
   async function note(input: Parameters<typeof createOrder>[0]): Promise<OrderReply> {
     let order: NewOrder
     try {
@@ -170,13 +206,22 @@ export function createOrderCommands({ device, outbox, sha256, now, newId, syncLa
     async commit(argument: string): Promise<OrderReply> {
       const [, project, message] = /^@(\S+)\s+([\s\S]+)$/.exec(argument) ?? []
       const request = `/commit ${message ?? ''}`
-      if (!project || parseGitRequest(request).kind !== 'commit') return { text: COMMIT_USAGE }
+      if (!project || parseWorkRequest(request).kind !== 'commit') return { text: COMMIT_USAGE }
       return note({ type: 'trabajo', project, request })
     },
 
     async push(argument: string): Promise<OrderReply> {
       const [, project] = /^@(\S+)$/.exec(argument) ?? []
       return project ? note({ type: 'trabajo', project, request: '/push' }) : { text: PUSH_USAGE }
+    },
+
+    async execute(argument: string): Promise<OrderReply> {
+      const [, project, command] = /^@(\S+)\s+([\s\S]+)$/.exec(argument) ?? []
+      if (!project) return { text: COMMAND_USAGE }
+      const request = `/ejecutar ${command}`
+      const parsed = parseWorkRequest(request)
+      if (parsed.kind === 'ejecutar') return note({ type: 'trabajo', project, request })
+      return { text: (parsed.kind === 'invalido' && COMMAND_ERRORS[parsed.reason]) || COMMAND_USAGE }
     },
 
     async list(): Promise<OrderReply> {
@@ -204,7 +249,8 @@ export function createOrderCommands({ device, outbox, sha256, now, newId, syncLa
             text: `No la apruebo: el contenido no coincide con su firma. Recházala con /rechazar ${short(approval.id)}.`,
           }
         }
-        const order = (await queue.orders()).find((each) => each.id === approval.orderId)
+        const order = await orderOf(queue, approval)
+        const elsewhere = approval.action === COMMAND_ACTION && order?.device !== device
         const text = [
           `Aprobación ${short(approval.id)} · orden ${short(approval.orderId)}`,
           ...(order ? wrap(`Pedido: ${oneLine(order.request, 200)}`) : []),
@@ -214,7 +260,11 @@ export function createOrderCommands({ device, outbox, sha256, now, newId, syncLa
           ...(VIEWS.get(approval.action)?.(approval.preview, '  ') ?? render(approval.preview, '  ')),
           // Junto a la pregunta: el comienzo de un diff largo ya no se ve.
           ...(WITH_DIFF.includes(approval.action) ? renderTotals(approval.preview, '') : []),
+          ...(approval.action === COMMAND_ACTION ? renderCommandSummary(approval.preview, '') : []),
           ...(order?.effectStarted ? ['Ojo: esta orden ya tuvo efectos: revisa que no se repitan.'] : []),
+          ...(elsewhere
+            ? wrap(`Este comando corre en ${order?.device ?? 'otro equipo'}: tras el «sí» te pediré la clave de comandos.`)
+            : []),
           '¿Aprobar? Escribe «sí»; cualquier otra respuesta la deja pendiente.',
         ].join('\n')
         return { text, ask: { kind: 'aprobar', approvalId: approval.id, hash: approval.payloadHash } }
@@ -246,17 +296,40 @@ export function createOrderCommands({ device, outbox, sha256, now, newId, syncLa
         return { text: `Confirmada, vuelve a la cola: ${describeOrder(order)}` }
       }),
 
+    /** La clave de comandos, tal como se escribió. No se guarda ni sale de aquí: solo su prueba. */
+    async answerKey({ approvalId, hash }: CommandKeyNeeded, phrase: string): Promise<OrderReply> {
+      if ([...phrase.normalize('NFC')].length < MIN_COMMAND_KEY) {
+        const why = phrase ? ` La clave tiene al menos ${MIN_COMMAND_KEY} caracteres.` : ''
+        return { text: `No aprobé nada; sigue pendiente.${why}` }
+      }
+      return online(async (queue) => {
+        const current = await shown(queue, approvalId, hash)
+        if (typeof current === 'string') return { text: current }
+        const key = await deriveCommandKey(phrase)
+        await queue.resolveApproval(approvalId, true, commandProof(key, { approvalId, orderId: current.orderId, hash }))
+        return { text: 'Aprobada: la orden vuelve a la cola. Si la clave no es la de ese equipo, no se ejecutará.' }
+      })
+    },
+
     /** La respuesta a una pregunta: solo «sí» hace algo. */
-    async answer(question: OrderQuestion, line: string): Promise<OrderReply> {
+    async answer(question: Exclude<OrderQuestion, CommandKeyNeeded>, line: string): Promise<OrderReply> {
       const yes = line.normalize('NFC').toLowerCase() === 'sí'
       if (question.kind === 'aprobar') {
         if (!yes) return { text: 'No aprobé nada; sigue pendiente.' }
         return online(async (queue) => {
-          // Se relee: lo que se aprueba tiene que ser lo que se mostró.
-          const current = (await queue.approvals()).find((each) => each.id === question.approvalId)
-          if (!current) return { text: 'No aprobé nada: esa aprobación ya no está pendiente.' }
-          if (current.payloadHash !== question.hash || payloadHash(current.action, current.preview, sha256) !== question.hash) {
-            return { text: 'No aprobé nada: el contenido cambió desde que lo mostré. Míralo otra vez con /aprobar.' }
+          const current = await shown(queue, question.approvalId, question.hash)
+          if (typeof current === 'string') return { text: current }
+          if (current.action === COMMAND_ACTION) {
+            const { approvalId, hash } = question
+            if ((await orderOf(queue, current))?.device !== device) {
+              return {
+                text: 'Clave de comandos (vacía para no aprobar):',
+                ask: { kind: 'clave-comando', approvalId, hash },
+                hidden: true,
+              }
+            }
+            // Antes que la nube: el ejecutor solo cree en el «sí» anotado aquí.
+            await rememberYes(local, { approvalId, orderId: current.orderId, hash })
           }
           await queue.resolveApproval(question.approvalId, true)
           return { text: 'Aprobada: la orden vuelve a la cola.' }

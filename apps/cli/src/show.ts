@@ -1,4 +1,5 @@
-import { changesSchema, commitSchema, pushSchema } from '@kairo/agent'
+import { changesSchema, commandSchema, commitSchema, pushSchema } from '@kairo/agent'
+import { stripVTControlCharacters } from 'node:util'
 
 /** Todo lo que no se ve o mueve el texto: controles, formato, espacios raros y rellenos en blanco. */
 const UNSEEN = String.raw`(?![\n ])[\p{C}\p{Z}\p{Default_Ignorable_Code_Point}\u2800]`
@@ -142,6 +143,73 @@ export function renderPush(preview: unknown, indent: string): string[] | null {
     ...commits.map((each) => `  - ${each.hash} ${quoted(each.asunto)}`),
     ...named(archivos),
   ])
+}
+
+/** El programa exacto que se lanzará; cada argumento en su línea, para que no se confundan. */
+export function renderCommand(preview: unknown, indent: string): string[] | null {
+  const parsed = commandSchema.safeParse(preview)
+  if (!parsed.success) return null
+  const { proyecto, carpeta, programa, argumentos, comando, guiones, avisos } = parsed.data
+  return indented(indent, [
+    `Proyecto: ${quoted(proyecto)}`,
+    `Carpeta: ${visible(carpeta)}`,
+    `Comando pedido: ${quoted(comando)}`,
+    `Programa: ${visible(programa)}`,
+    `Argumentos (${argumentos.length}):`,
+    ...argumentos.map((each) => `  - ${quoted(each)}`),
+    ...(guiones.length > 0 ? ['Guiones que npm pasa a una consola:'] : []),
+    ...guiones.flatMap((each) => [`  ${quoted(each.nombre)}`, ...block(each.texto)]),
+    ...warnings(avisos),
+  ])
+}
+
+const SUMMARY_COMMAND = 200
+
+/**
+ * Lo que acompaña a la pregunta: con cientos de argumentos, el programa y el comienzo ya no se ven.
+ * Vacío si el contenido no tiene la forma de un comando (entonces se mostró entero con `render`).
+ */
+export function renderCommandSummary(preview: unknown, indent: string): string[] {
+  const parsed = commandSchema.safeParse(preview)
+  if (!parsed.success) return []
+  const { proyecto, programa, argumentos, comando, guiones } = parsed.data
+  // Por caracteres: no parte un par sustituto.
+  const chars = Array.from(comando)
+  const cut = chars.length > SUMMARY_COMMAND ? '…' : ''
+  const count = (total: number, one: string, many: string) => `${total} ${total === 1 ? one : many}`
+  return indented(indent, [
+    'En resumen:',
+    `Proyecto: ${quoted(proyecto)}`,
+    `Comando: ${quoted(chars.slice(0, SUMMARY_COMMAND).join(''))}${cut}`,
+    `Programa: ${visible(programa)}`,
+    `Tiene ${count(chars.length, 'carácter', 'caracteres')}, ${count(argumentos.length, 'argumento', 'argumentos')} y ${count(guiones.length, 'guion', 'guiones')}: revísalos arriba.`,
+  ])
+}
+
+const OUTPUT_LINES = 200
+const OUTPUT_LINE = 2000
+
+/** La salida guardada: sin color ni controles, y cada línea con «|» para que no finja texto de Kairo. */
+export function renderOutput(log: string): string[] {
+  const end = log.indexOf('\n\n')
+  const header = (end === -1 ? log : log.slice(0, end)).split('\n')
+  const body = end === -1 ? '' : log.slice(end + 2)
+  // Un retorno suelto (barras de progreso) también es línea nueva.
+  const lines = body.split(/\r\n|\r|\n/)
+  if (lines.at(-1) === '') lines.pop()
+  const shown = lines.slice(-OUTPUT_LINES).map((line) => {
+    // Primero se recorta: los códigos ANSI se quitan solo de lo que se va a ver.
+    const plain = stripVTControlCharacters(line.slice(0, OUTPUT_LINE))
+    const short = line.length > OUTPUT_LINE ? `${plain}…` : plain
+    return `  | ${markSpaces(short.replaceAll('\t', '  ').replace(ambiguousSlashes, '$&$&'))}`
+  })
+  const title =
+    lines.length === 0
+      ? 'El comando no escribió nada.'
+      : lines.length > shown.length
+        ? `Salida (las últimas ${shown.length} de ${lines.length} líneas):`
+        : 'Salida:'
+  return [...header, title, ...shown].flatMap(wrap)
 }
 
 const indented = (indent: string, lines: string[]) => lines.flatMap((line) => wrap(`${indent}${line}`))

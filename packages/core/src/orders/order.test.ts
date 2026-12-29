@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { approvalSchema, createOrder, newOrderSchema, orderSchema, parseGitRequest, payloadHash } from './order.js'
+import { approvalSchema, createOrder, newOrderSchema, orderSchema, parseWorkRequest, payloadHash } from './order.js'
 
 // core no usa Node: el sha256 llega de fuera. Aquí basta con ver qué texto recibe.
 const sha256 = (text: string) => `sha256(${text})`
@@ -85,8 +85,8 @@ describe('esquemas de lectura', () => {
   })
 })
 
-describe('parseGitRequest', () => {
-  it.each<[string, ReturnType<typeof parseGitRequest>]>([
+describe('parseWorkRequest', () => {
+  it.each<[string, ReturnType<typeof parseWorkRequest>]>([
     ['/commit arregla el saludo', { kind: 'commit', message: 'arregla el saludo' }],
     ['  /commit   -x # no es comentario  ', { kind: 'commit', message: '-x # no es comentario' }],
     ['/commit uno\n\ndos\n', { kind: 'commit', message: 'uno\n\ndos' }],
@@ -100,7 +100,24 @@ describe('parseGitRequest', () => {
     ['haz /commit de todo', { kind: 'trabajo' }],
     ['/commitear esto', { kind: 'trabajo' }],
     ['cambia el saludo', { kind: 'trabajo' }],
+    ['/ejecutarlo todo', { kind: 'trabajo' }],
+    ['/ejecutar npm test', { kind: 'ejecutar', args: ['npm', 'test'] }],
+    ['/EJECUTAR   node  a.js "b c" \'d "e"\' f"g h"i', { kind: 'ejecutar', args: ['node', 'a.js', 'b c', 'd "e"', 'fg hi'] }],
+    ['/ejecutar x "" \'\' C:\\a\\b "\\"', { kind: 'ejecutar', args: ['x', '', '', 'C:\\a\\b', '\\'] }],
+    ['/ejecutar x $HOME %PATH% * "a|b&c;d<e>f`g" \'&&\'', { kind: 'ejecutar', args: ['x', '$HOME', '%PATH%', '*', 'a|b&c;d<e>f`g', '&&'] }],
+    ['/ejecutar\tx\ty', { kind: 'ejecutar', args: ['x', 'y'] }],
+    ['/ejecutar', { kind: 'invalido', reason: 'sin_comando' }],
+    ['/ejecutar ""', { kind: 'invalido', reason: 'sin_comando' }],
+    ['/ejecutar node "a', { kind: 'invalido', reason: 'comillas_sin_cerrar' }],
+    ["/ejecutar node it's", { kind: 'invalido', reason: 'comillas_sin_cerrar' }],
+    ['/ejecutar a\nb', { kind: 'invalido', reason: 'salto_de_linea' }],
+    ['/ejecutar a "b\rc"', { kind: 'invalido', reason: 'salto_de_linea' }],
+    ['/ejecutar a\u2028b', { kind: 'invalido', reason: 'salto_de_linea' }],
+    ['/ejecutar a\u0000b', { kind: 'invalido', reason: 'comando_no_guardable' }],
+    ...['a | b', 'a && b', 'a; b', 'a < f', 'a >f', 'a `b`'].map(
+      (command): [string, ReturnType<typeof parseWorkRequest>] => [`/ejecutar ${command}`, { kind: 'invalido', reason: 'operador_de_consola' }],
+    ),
   ])('%j', (request, expected) => {
-    expect(parseGitRequest(request)).toEqual(expected)
+    expect(parseWorkRequest(request)).toEqual(expected)
   })
 })

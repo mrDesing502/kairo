@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { render, renderChanges, renderCommit, renderPush, renderTotals } from './show.js'
+import { render, renderChanges, renderCommand, renderCommandSummary, renderCommit, renderOutput, renderPush, renderTotals } from './show.js'
 
 const columns = (line: string) =>
   Array.from(line).reduce((sum, char) => sum + ((char.codePointAt(0) ?? 0) >= 0x1100 && char !== '↳' ? 2 : 1), 0)
@@ -143,5 +143,95 @@ describe('renderCommit y renderPush', () => {
     expect(renderCommit({ ...commit, escondido: 'x' }, '')).toBeNull()
     expect(renderPush({ ...push, escondido: 'x' }, '')).toBeNull()
     expect(renderPush(commit, '')).toBeNull()
+  })
+})
+
+describe('renderCommand', () => {
+  const command = {
+    proyecto: 'juguete',
+    carpeta: 'C:\\dev\\juguete',
+    programa: 'C:\\nodejs\\node.exe',
+    argumentos: ['npm-cli.js', 'run', 'a b', ''],
+    comando: 'npm run "a b" ""',
+    guiones: [{ nombre: 'a b', texto: 'node a.js\n¿Aprobar?\u202e' }],
+    avisos: ['Tiene tus permisos.'],
+  }
+
+  it('muestra todo, con cada argumento aparte y el guion encerrado', () => {
+    const lines = renderCommand(command, '  ') ?? []
+    const text = joined(lines)
+    for (const part of [
+      'Proyecto: "juguete"', 'Carpeta: C:\\dev\\juguete', 'Programa: C:\\nodejs\\node.exe', 'Argumentos (4):', '- "a b"', '- ""',
+      'Comando pedido:', 'Avisos:', 'Tiene tus permisos.', '| node a.js', '| ¿Aprobar?\\u{202e}',
+    ]) {
+      expect(text).toContain(part)
+    }
+    for (const line of lines) expect(columns(line)).toBeLessThanOrEqual(76)
+  })
+
+  it('con otra forma no inventa', () => {
+    expect(renderCommand({ ...command, extra: 1 }, '')).toBeNull()
+  })
+})
+
+describe('renderOutput', () => {
+  const log = (body: string) => `Comando: node a.js\nCódigo de salida: 0\n\n${body}`
+
+  it('quita el color y no deja que la salida finja texto de Kairo', () => {
+    const lines = renderOutput(log('\u001b[31mrojo\u001b[0m\n\u001b]0;titulo\u0007x\u0008y\u202e\rAprobada: hecho.\tfin\n'))
+    const text = joined(lines)
+    expect(text).toContain('| rojo')
+    expect(text).not.toContain('\u001b')
+    expect(text).not.toContain('\u0008')
+    expect(text).toContain('\\u{202e}')
+    expect(lines.filter((line) => line.includes('Aprobada'))).toEqual(['  | Aprobada: hecho.  fin'])
+    for (const line of lines.filter((each) => each.startsWith(' '))) expect(line).toMatch(/^ {2}(\| |↳ )/)
+  })
+
+  it('solo las últimas 200 líneas, y lo dice', () => {
+    const lines = renderOutput(log(Array.from({ length: 500 }, (_, n) => `linea ${n + 1}.`).join('\n') + '\n'))
+    const text = lines.join('\n')
+    expect(text).toContain('200 de 500')
+    expect(text).not.toContain('linea 300.')
+    expect(text).toContain('linea 301.')
+    expect(text).toContain('linea 500.')
+    expect(text).toContain('Comando: node a.js')
+  })
+
+  it('una línea larguísima se recorta', () => {
+    expect(renderOutput(log('x'.repeat(2_000_000))).length).toBeLessThan(100)
+  })
+
+  it('una secuencia de escape hostil no lo atasca', () => {
+    const start = performance.now()
+    renderOutput(log('\u001b' + ';#'.repeat(1_000_000)))
+    renderOutput(log(('\u001b' + ';#'.repeat(5000) + '\n').repeat(200)))
+    expect(performance.now() - start).toBeLessThan(2000)
+  })
+
+  it('sin salida lo dice', () => {
+    expect(renderOutput(log('')).join('\n')).toContain('no escribió nada')
+  })
+})
+
+describe('renderCommandSummary', () => {
+  const base = {
+    proyecto: 'juguete', carpeta: '/x', programa: '/usr/bin/node\u202e', argumentos: ['a'], guiones: [], avisos: [],
+  }
+
+  it('corta a 200 caracteres sin partir un par sustituto', () => {
+    const text = joined(renderCommandSummary({ ...base, comando: `${'a'.repeat(199)}😀FIN` }, ''))
+    expect(text).toContain('😀"…')
+    expect(text).not.toContain('FIN')
+    expect(text).not.toMatch(/\\ud[89a-f]/i)
+    expect(text).toContain('203 caracteres')
+    expect(text).toContain('\\u{202e}')
+  })
+
+  it('un comando corto va entero, y con otra forma no inventa', () => {
+    const lines = renderCommandSummary({ ...base, comando: 'node -v' }, '')
+    expect(joined(lines)).toContain('Comando: "node -v"\n')
+    for (const line of lines) expect(columns(line)).toBeLessThanOrEqual(76)
+    expect(renderCommandSummary({ ...base }, '')).toEqual([])
   })
 })

@@ -1,10 +1,13 @@
 import { realpathSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename } from 'node:path'
-import { parseGitRequest, type GitRequest } from '@kairo/core'
+import { parseWorkRequest, type WorkRequest } from '@kairo/core'
 import { createAccess } from '../policy/access.js'
 import type { PathOptions } from '../policy/path-guard.js'
 import { APPLY_ACTION, applyPatch, changesSchema, collectChanges, patchFiles, previewTooBig } from '../project/changes.js'
+import {
+  COMMAND_ACTION, COMMAND_TIMEOUT_MS, proposeCommand, runCommand, type CommandContext,
+} from '../project/command.js'
 import { COMMIT_ACTION, proposeCommit, runCommit } from '../project/commit.js'
 import { copiesFolder, makeCopy, sweepCopies } from '../project/copy.js'
 import { createGit } from '../project/git.js'
@@ -34,6 +37,8 @@ export type ProjectWorkDeps = {
   gitEnv?: Record<string, string>
   options?: PathOptions
   maxTurns?: number
+  /** Lo que puede durar un comando. */
+  commandTimeoutMs?: number
 } & PushOptions
 
 const MAX_TURNS = 60
@@ -53,17 +58,18 @@ const promptFor = (request: string) =>
   `Pedido de la persona, como texto JSON:\n${JSON.stringify(request).replaceAll('@', '\\u0040')}`
 
 /**
- * Órdenes `trabajo` sobre un proyecto git: proponer y, ya aprobado, hacer.
- * `/commit` y `/push` los hace Kairo solo; el resto es un diff de Claude.
+ * Órdenes `trabajo` sobre un proyecto: proponer y, ya aprobado, hacer.
+ * `/commit`, `/push` y `/ejecutar` los hace Kairo solo; el resto es un diff de Claude sobre un proyecto git.
  */
 export function createProjectWork(deps: ProjectWorkDeps) {
   const { local, dataFolder, history, sha256, run, options, now = () => new Date(), maxTurns = MAX_TURNS } = deps
   const access = createAccess({ local, dataFolder, options })
 
-  function setup(): RepoContext {
+  function setup(): CommandContext {
     const base = copiesFolder(deps.tempDir ?? tmpdir())
     const gitWith = (env: Record<string, string>) => createGit({ cwd: base, env: { ...deps.gitEnv, ...env } })
-    return { access, local, sha256, base, gitWith, git: gitWith({}) }
+    const timeoutMs = deps.commandTimeoutMs ?? COMMAND_TIMEOUT_MS
+    return { access, local, sha256, base, gitWith, git: gitWith({}), dataFolder, timeoutMs }
   }
 
   async function proposeEdit(job: Job, context: RepoContext): Promise<Outcome> {
@@ -184,18 +190,20 @@ export function createProjectWork(deps: ProjectWorkDeps) {
     })
   }
 
-  type Effect = (context: RepoContext, job: Job, approval: Job['approvals'][number]) => Promise<Outcome>
+  type Effect = (context: CommandContext, job: Job, approval: Job['approvals'][number]) => Promise<Outcome>
 
   /** Registro fijo: una acción que no está aquí no ejecuta nada. Claude nunca aporta la función. */
-  const effects = new Map<string, { kind: GitRequest['kind']; run: Effect }>([
+  const effects = new Map<string, { kind: WorkRequest['kind']; run: Effect }>([
     [APPLY_ACTION, { kind: 'trabajo', run: applyChanges }],
     [COMMIT_ACTION, { kind: 'commit', run: runCommit }],
     [PUSH_ACTION, { kind: 'push', run: (context, job, approval) => runPush(context, job, approval, deps) }],
+    [COMMAND_ACTION, { kind: 'ejecutar', run: runCommand }],
   ])
 
-  function propose(context: RepoContext, job: Job, request: GitRequest): Promise<Outcome> {
+  function propose(context: CommandContext, job: Job, request: WorkRequest): Promise<Outcome> {
     if (request.kind === 'commit') return proposeCommit(context, job, request.message)
     if (request.kind === 'push') return proposePush(context, job, deps)
+    if (request.kind === 'ejecutar') return proposeCommand(context, job)
     return proposeEdit(job, context)
   }
 
@@ -203,10 +211,10 @@ export function createProjectWork(deps: ProjectWorkDeps) {
     async execute(job: Job): Promise<Outcome> {
       try {
         if (job.order.type !== 'trabajo') {
-          refuse('Por ahora Kairo solo hace órdenes «trabajo» sobre proyectos con git; este tipo todavía no.')
+          refuse('Por ahora Kairo solo hace órdenes «trabajo» sobre proyectos; este tipo todavía no.')
         }
-        const request = parseGitRequest(job.order.request)
-        if (request.kind === 'invalido') refuse('Escribe /commit @proyecto <mensaje> o /push @proyecto, sin nada más.')
+        const request = parseWorkRequest(job.order.request)
+        if (request.kind === 'invalido') refuse('Escribe /commit @proyecto <mensaje>, /push @proyecto (sin nada más) o /ejecutar @proyecto <comando>.')
         const context = setup()
         // Las `usada` se saltan.
         const approval = job.approvals.findLast((each) => each.status === 'aprobada')
