@@ -462,6 +462,7 @@ Se resuelve la ruta real antes de decidir y se niega por defecto. Siempre exclui
 - Antes de tocar un proyecto se rechazan los filtros `clean`, `smudge` o `process` definidos por el propio repositorio (también vía `include.path`): ejecutarían un programa. Consecuencia: un repositorio con `git lfs install --local` no se admite.
 - Cada propuesta se anota en el equipo (orden y firma). Solo se aplica lo que este equipo propuso: la firma de la aprobación no lleva clave.
 
+- Los datos de git (`.git`, `commondir`, `objects`, `refs`) tienen que estar en el proyecto o en una carpeta aprobada, también para `trabajo`: un `.git` que apuntaba a otro sitio dejaba a Claude leer un repositorio sin aprobar. Queda como límite un `objects/info/alternates` hacia fuera: no se prohíbe porque tiene usos legítimos.
 - Hace falta git 2.45 o posterior: con uno anterior la orden termina `fallida` y lo dice.
 
 **Límites conocidos de 11b:**

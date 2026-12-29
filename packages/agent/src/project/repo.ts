@@ -69,6 +69,30 @@ const contains = (folder: string, path: string) => {
   return !(inside === '..' || inside.startsWith(`..${sep}`) || isAbsolute(inside))
 }
 
+/** Dónde están de verdad los datos de git; los objetos y las referencias podrían ser un enlace. */
+const GIT_DATA = ['--git-common-dir', '--absolute-git-dir', '--git-path', 'objects', '--git-path', 'refs']
+const GIT_DATA_LINES = 4
+const UNREADABLE = 'No pude revisar ese repositorio, así que no trabajo en él.'
+
+const revParse = async (git: Git, project: string, args: string[], signal: AbortSignal) =>
+  ((await ask(git, project, ['rev-parse', '--path-format=absolute', ...args], signal)) ?? '').split(/\r?\n/)
+
+async function requireInside(access: Access, project: string, found: string[]) {
+  const allowed = [join(realpathSync.native(project), '.git'), ...(await access.approved())]
+  for (const path of found) {
+    if (!allowed.some((folder) => contains(folder, realpathSync.native(path)))) {
+      refuse('Los datos de git de ese proyecto están fuera de él y de las carpetas aprobadas: no trabajo en él.')
+    }
+  }
+}
+
+/** Niega un proyecto cuyo `.git` lleva a un repositorio que la persona no aprobó: Claude lo leería. */
+export async function requireOwnGitData({ access, git }: RepoContext, project: string, signal: AbortSignal): Promise<void> {
+  const found = await revParse(git, project, GIT_DATA, signal)
+  if (found.length !== GIT_DATA_LINES) refuse(UNREADABLE)
+  await requireInside(access, project, found)
+}
+
 /**
  * Niega un repositorio cuyos datos están en otro sitio (un `.git` puede apuntar a cualquiera), con la
  * historia injertada o recortada (lo mostrado podría no ser lo que se sube) o con algo a medias.
@@ -76,20 +100,15 @@ const contains = (folder: string, path: string) => {
 async function requireSoundRepo({ access, git }: RepoContext, project: string, signal: AbortSignal) {
   const paths = ['info/grafts', ...IN_PROGRESS.map(([file]) => file)]
   // Todo en una llamada: en Windows cada proceso cuesta.
-  const out = await ask(
+  const lines = await revParse(
     git,
     project,
-    ['rev-parse', '--path-format=absolute', '--git-common-dir', '--absolute-git-dir', '--is-shallow-repository', ...paths.flatMap((each) => ['--git-path', each])],
+    [...GIT_DATA, '--is-shallow-repository', ...paths.flatMap((each) => ['--git-path', each])],
     signal,
   )
-  const [common = '', own = '', shallow = '', grafts = '', ...pending] = (out ?? '').split(/\r?\n/)
-  if (pending.length !== IN_PROGRESS.length) refuse('No pude revisar ese repositorio, así que no trabajo en él.')
-  const allowed = [join(realpathSync.native(project), '.git'), ...(await access.approved())]
-  for (const found of [common, own]) {
-    if (!allowed.some((folder) => contains(folder, realpathSync.native(found)))) {
-      refuse('Los datos de git de ese proyecto están fuera de él y de las carpetas aprobadas: no trabajo en él.')
-    }
-  }
+  const [shallow = '', grafts = '', ...pending] = lines.slice(GIT_DATA_LINES)
+  if (pending.length !== IN_PROGRESS.length) refuse(UNREADABLE)
+  await requireInside(access, project, lines.slice(0, GIT_DATA_LINES))
   if (existsSync(grafts)) refuse('Ese repositorio tiene injertos de historia (info/grafts): no hago commit ni push en él.')
   if (shallow !== 'false') refuse('Ese repositorio es superficial (le falta historia): no hago commit ni push en él.')
   const found = pending.findIndex((path) => existsSync(path))

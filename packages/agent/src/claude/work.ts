@@ -12,7 +12,7 @@ import { findProject, headCommit, rejectLocalPrograms } from '../project/project
 import { rememberProposal } from '../project/proposals.js'
 import { proposePush, PUSH_ACTION, runPush, type PushOptions } from '../project/push.js'
 import { Refused, refuse } from '../project/refused.js'
-import { clip, done, fold, plural, requireProposed, type RepoContext } from '../project/repo.js'
+import { clip, done, fold, plural, requireOwnGitData, requireProposed, type RepoContext } from '../project/repo.js'
 import type { History } from '../store/history.js'
 import type { LocalState } from '../store/sqlite-store.js'
 import type { Job, Outcome } from '../worker/worker.js'
@@ -66,10 +66,12 @@ export function createProjectWork(deps: ProjectWorkDeps) {
     return { access, local, sha256, base, gitWith, git: gitWith({}) }
   }
 
-  async function proposeEdit(job: Job, { git, base }: RepoContext): Promise<Outcome> {
+  async function proposeEdit(job: Job, context: RepoContext): Promise<Outcome> {
+    const { git, base } = context
     const { order, signal } = job
     const project = await findProject(access, order.project)
     const commit = await headCommit(git, project, signal)
+    await requireOwnGitData(context, project, signal)
     const denied = (target: string, outcome: string) =>
       history.add({ at: now().toISOString(), orderId: order.id, action: 'acceso-negado', target, outcome })
 
@@ -146,6 +148,7 @@ export function createProjectWork(deps: ProjectWorkDeps) {
     const project = await findProject(access, order.project)
     if (fold(project) !== fold(preview.carpeta)) refuse('La carpeta del proyecto ya no es la que aprobaste. No toqué nada.')
     await headCommit(git, project, signal)
+    await requireOwnGitData(context, project, signal)
     try {
       await git(project, ['cat-file', '-e', `${preview.base}^{commit}`], { signal })
     } catch {
