@@ -673,9 +673,21 @@ describe('ataques: el remoto', () => {
     commitFile('uno.txt', '1\n')
     const main = head(project, 'main')
     git(project, 'symbolic-ref', 'refs/remotes/origin/feature/x', 'refs/heads/main')
-    const { applied } = await attack('/push', LOCAL)
-    expect(applied?.outcome).toMatchObject({ status: 'hecha' })
+    const { outcome, action } = await propose('/push', LOCAL)
+    expect(action).toBe('')
+    expect(failed(outcome)).toMatch(/simbólica/)
     expect(head(project, 'main')).toBe(main)
+  })
+
+  it('una referencia simbólica puesta durante la espera tampoco mueve otra rama', async () => {
+    commitFile('uno.txt', '1\n')
+    const main = head(project, 'main')
+    const { action, preview } = await propose('/push', LOCAL)
+    git(project, 'symbolic-ref', 'refs/remotes/origin/feature/x', 'refs/heads/main')
+    const { outcome } = await run('/push', action, preview, LOCAL)
+    expect(failed(outcome)).toMatch(/simbólica/)
+    expect(head(project, 'main')).toBe(main)
+    expect(git(remote, 'for-each-ref', 'refs/heads/feature/x')).toBe('')
   })
 
   it.each([

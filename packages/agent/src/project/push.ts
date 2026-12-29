@@ -143,6 +143,10 @@ async function remoteRefs(context: RepoContext, project: string, url: string, op
 async function inspect(context: RepoContext, job: Job, options: PushOptions, signal: AbortSignal, signed?: string) {
   const { git } = context
   const { project, head, branch } = await openBranch(context, job.order.project, signal)
+  // Según su versión, el propio `git push` actualiza esta referencia y movería la rama a la que apunte.
+  if ((await ask(git, project, ['symbolic-ref', '-q', `refs/remotes/origin/${branch}`], signal)) !== null) {
+    refuse('La referencia local de esa rama en origin es un atajo a otra (referencia simbólica): no subo nada.')
+  }
   const url = await originUrl(context, project, options, signal)
   if (signed !== undefined && url !== signed) refuse(PROJECT_CHANGED)
   let remote: Awaited<ReturnType<typeof remoteRefs>>

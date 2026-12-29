@@ -511,7 +511,7 @@ También para la tarea 12:
 
 - Configuración propia del repositorio con `ssh.*` o con un remoto cuyo nombre lleve `/`, `:`, `@` o `\` (`git push <url>` lo usaría en vez de la URL); también `hook.*`, que vale además para las órdenes de Claude.
 - URL de `origin` con algo que no sea ASCII visible o con barra invertida; la forma corta de ssh sin una `/` en la ruta.
-- `info/grafts`, repositorio superficial, rama que es una referencia simbólica, y datos de git (`.git`, `commondir`) fuera del proyecto y de las carpetas aprobadas.
+- `info/grafts`, repositorio superficial, rama que es una referencia simbólica, referencia de `origin` para esa rama que apunta a otra (el git nuevo la seguiría al subir y movería la otra), y datos de git (`.git`, `commondir`) fuera del proyecto y de las carpetas aprobadas.
 - git ignora `refs/replace` y commit-graph en todo lo que hace Kairo; el diff sale del mismo árbol que se confirma; el confirmador se muestra y se vuelve a comprobar.
 
 **Límites conocidos de commit y push:**
