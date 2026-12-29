@@ -474,7 +474,7 @@ Se resuelve la ruta real antes de decidir y se niega por defecto. Siempre exclui
 
 También para la tarea 12:
 
-- Quien pueda escribir en Supabase con la sesión de la persona puede marcar como `aprobada` una orden que este equipo propuso: `wasProposed` frena contenido inventado, no un «sí» inventado.
+- Quien pueda escribir en Supabase con la sesión de la persona puede marcar como `aprobada` una orden que este equipo propuso: `wasProposed` frena contenido inventado, no un «sí» inventado. Para los comandos ya no vale (piden el «sí» del equipo ejecutor o la clave); para el resto de acciones, sí. Así, un cambio pedido a Claude y aprobado desde la nube puede alterar los archivos que después ejecuta un comando aprobado de buena fe (`npm test`). Decidido el 2026-12-29: exigir confirmación también en `aplicar-cambios`, con una palabra clave que Kairo asigna en cada sesión; va en su propia rama.
 - En Windows, un `include.path` o `alternates` hacia una ruta de red podría provocar una autenticación. Sin verificar.
 
 **Parte 11b-2**, en tres partes (decidido con el usuario el 2026-12-29):
@@ -490,8 +490,12 @@ También para la tarea 12:
 
 *Comandos*
 
-- [ ] Solo los pide la persona con `/ejecutar @proyecto <comando>`; Claude no los propone.
-- [ ] La salida se queda en el equipo; a Supabase sube solo si terminó bien o mal.
+- [x] Solo los pide la persona con `/ejecutar @proyecto <comando>`; Claude no los propone.
+- [x] La salida se queda en el equipo; a Supabase sube solo si terminó bien o mal.
+- [x] Sin consola; se aprueban el programa, los argumentos exactos y los guiones de npm, y se vuelven a comprobar antes de ejecutar.
+- [x] Al vencer el límite o abortarse se mata el árbol de procesos.
+- [x] Recorrido `/ejecutar` → `/aprobar` → `/salida` con el Supabase local.
+- [ ] Probado en la Mac.
 
 *Carpetas sin git*
 
@@ -523,6 +527,35 @@ También para la tarea 12:
 - Las variables `GIT_*` no se heredan: un `GIT_SSH` propio no se usa (`core.sshCommand` global sí). Con una clave ssh con frase y sin agente, el push falla en vez de preguntar.
 - Si se corta un push, `ssh` o el ayudante https pueden seguir un momento: podría llegar después de anotarse como fallido.
 - Un push admite hasta 200 commits y el diff de un commit, 512 KB.
+
+**Decidido al construir comandos:**
+
+- La orden sigue siendo `trabajo`, sin migraciones, con la acción `ejecutar-comando`; `parseWorkRequest` (core) interpreta la petición. El proyecto no necesita git, pero su carpeta tiene que admitir escritura.
+- Comillas simples y dobles; la barra invertida es literal. `| & ; < >` y el acento grave fuera de comillas se rechazan.
+- Solo un nombre de programa, buscado a mano en el PATH sin entradas relativas, del proyecto ni `node_modules/.bin`. En Windows solo `.exe`, más `npm` y `npx` a través de `node.exe`. No se lanzan intérpretes ni `git`.
+- El programa no hereda las variables de Kairo, git, Claude ni `npm run`.
+- Límite de 30 minutos. La salida (últimos 2 MB) queda en `<datos>/salidas`, las 50 más recientes; `/salida <id>` muestra las últimas 200 líneas sin necesitar internet.
+
+**Quién puede decir «sí» a un comando** (decidido por el usuario el 2026-12-29):
+
+- Un comando se aprueba en el equipo que lo ejecuta (lo pedido desde el teléfono, en la Mac). El «sí» queda anotado ahí antes de ir a la nube, y sin él el ejecutor no lanza nada ni gasta la aprobación.
+- Escape: `/clave-comandos` en el equipo ejecutor. Desde otro equipo, tras el «sí» se pide la clave y se manda una prueba (HMAC de esa aprobación, orden y contenido) en `approvals.proof`; la clave no sale del equipo y solo se guarda derivada con scrypt. Mínimo 12 caracteres. Tras 5 pruebas malas se bloquea hasta volver a ponerla allí.
+- El resto de acciones se sigue aprobando desde cualquier equipo.
+- La migración `20261229120000_command_proof` tiene que estar aplicada en la nube antes de usar esta versión: el ejecutor lee la columna `proof`.
+
+**Límites conocidos de comandos:**
+
+- Con una prueba capturada se puede intentar adivinar la clave sin conexión (por eso el mínimo y scrypt); el bloqueo solo frena los intentos contra el equipo.
+- Un programa que corra con los permisos de la persona puede leer y escribir el estado local de Kairo: puede anotarse un «sí» o atacar la clave guardada.
+- Si el «sí» local se anota y la nube no responde, sigue valiendo para esa aprobación.
+- Con la sesión de Supabase robada, alguien puede pedir un cambio a Claude, aprobarlo desde la nube y alterar así los archivos que después ejecuta un comando que la persona aprueba de buena fe (`npm test`). Se cierra en una tarea aparte, ya decidida: confirmación también en `aplicar-cambios`, con una palabra clave asignada en cada sesión.
+
+- Lo aprobado corre con los permisos de la persona: el programa puede hacer cualquier cosa que ella pueda, y lo que el guardián protege no lo frena.
+- Solo se comprueban el programa, los argumentos y los guiones de `package.json`; no el contenido de los archivos que ejecuten.
+- En Windows se define `NoDefaultCurrentDirectoryInExePath=1`: `cmd.exe` no busca primero en la carpeta del proyecto, y un guion que dependiera de eso necesita `.\`. npm sí antepone `node_modules/.bin` del proyecto al PATH de sus guiones: lo que haya ahí gana.
+- De los `.npmrc` (proyecto y carpetas superiores, no el personal) se muestran ruta y huella, no el contenido; no se revisan el global de npm ni otra configuración suya.
+- Un proceso que se desliga del árbol (o queda vivo al terminar bien) no se mata; tampoco si se cierra la ventana o se mata a Kairo.
+- La salida se lee como UTF-8: un programa que use otra codificación de consola puede verse con símbolos raros.
 
 **Pendiente para 11c:** `leer_vault`, `crear_borrador`, `crear_evento`, `crear_documento`, `pedir_aprobacion` y las notas del vault.
 

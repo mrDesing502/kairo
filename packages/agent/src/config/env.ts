@@ -56,6 +56,9 @@ const envSchema = z
     'Define N8N_BASE_URL y N8N_TOKEN juntas, o ninguna.',
   )
 
+/** Lo que Kairo lee del entorno: nada de esto llega a un programa que lance. */
+export const ENV_NAMES: readonly string[] = Object.keys(envSchema.shape)
+
 export type Env = {
   supabase: { url: string; key: string } | null
   n8n: { baseUrl: string; token: string } | null

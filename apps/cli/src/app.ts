@@ -1,4 +1,4 @@
-import type { GoogleDeps, History, LocalState } from '@kairo/agent'
+import { readOutput, type GoogleDeps, type History, type LocalState } from '@kairo/agent'
 import {
   completeTask,
   createTask,
@@ -20,11 +20,13 @@ import {
   type Task,
   type TaskFields,
 } from '@kairo/core'
+import { createCommandKeyCommands, type CommandKeyQuestion, type CommandKeyReply } from './command-key.js'
 import { createAccessCommands, type AccessQuestion, type AccessReply } from './access.js'
 import { describeTask } from './format.js'
 import { createFocusCommands } from './focus.js'
-import { createOrderCommands, type OrderQuestion } from './orders.js'
+import { createOrderCommands, type OrderQuestion, type OrderReply } from './orders.js'
 import { createRoutineCommands, type RoutineQuestion, type RoutineReply } from './routine.js'
+import { renderOutput } from './show.js'
 import type { WorkControl } from './work.js'
 
 export type Cloud = {
@@ -73,6 +75,7 @@ type Question =
   | { kind: 'cual'; action: Action; ids: string[] }
   | { kind: 'guardar'; title: string }
   | OrderQuestion
+  | CommandKeyQuestion
   | RoutineQuestion
   | AccessQuestion
 
@@ -91,6 +94,10 @@ Rutina: /iniciar-dia · /prioridades · /cierre
     Claude trabaja en @proyecto: una carpeta aprobada con git
   /commit @proyecto <mensaje> · /push @proyecto
     Los hace Kairo, sin Claude, y solo tras /aprobar
+  /ejecutar @proyecto <comando>
+    Lo lanza Kairo, sin consola, tras /aprobar en el equipo que lo ejecuta
+  /clave-comandos [quitar]: la clave para aprobar desde otro equipo los comandos de este
+  /salida <id>: la salida de un comando ejecutado en este equipo
   /trabajo [pausar | seguir]
   /ordenes · /aprobar · /rechazar · /cancelar <id> · /confirmar <id>
 Permisos de este equipo:
@@ -141,8 +148,10 @@ export function createApp(deps: AppDeps) {
     })().catch(() => {})
   }
 
+  const commandKey = createCommandKeyCommands({ local, device })
   const orders = createOrderCommands({
     device,
+    local,
     outbox,
     sha256,
     now,
@@ -179,11 +188,14 @@ export function createApp(deps: AppDeps) {
 
   const access = createAccessCommands({ store, local, history, dataFolder, clock, device, now, baseDir, syncLater })
 
+  /** Preguntas cuya respuesta es un secreto. */
+  const SECRET: Question['kind'][] = ['clave', 'clave-nueva', 'clave-repetida', 'clave-comando']
+
   /** Lo que pasa cada 30 segundos: el enfoque real y los recordatorios. */
   async function beat(): Promise<string[]> {
     await focus.track()
     // Con la contraseña a medio escribir no se muestra nada: queda para el tic siguiente.
-    if (question?.kind === 'clave') return []
+    if (question && SECRET.includes(question.kind)) return []
     return [...(work?.notices() ?? []), ...(await routine.reminders())]
   }
 
@@ -194,6 +206,17 @@ export function createApp(deps: AppDeps) {
     else if (verb === 'seguir') work.resume()
     else if (verb !== '') return 'Usa /trabajo, /trabajo pausar o /trabajo seguir.'
     return work.status()
+  }
+
+  /** Solo archivos de este equipo: funciona sin internet. */
+  function savedOutput(ref: string): string {
+    if (ref.length < 4) return 'Escribe cuál: /salida <id>, con al menos 4 caracteres (míralo en /ordenes).'
+    const found = dataFolder ? readOutput(dataFolder, ref) : null
+    if (found === 'varias') return 'Hay más de una con ese comienzo: escribe más caracteres.'
+    if (found === null) {
+      return 'No tengo esa salida: solo existe en el equipo que ejecutó la orden, y se guardan las 50 más recientes.'
+    }
+    return renderOutput(found.text).join('\n')
   }
 
   /** Adelanta la hora simulada minuto a minuto, con sus tics, para que nada se salte. */
@@ -286,9 +309,14 @@ export function createApp(deps: AppDeps) {
     ].join('\n')
   }
 
-  function ordersReply({ text, ask }: { text: string; ask?: OrderQuestion }): Reply {
+  function ordersReply({ text, ask, hidden }: OrderReply): Reply {
     if (ask) question = ask
-    return { text }
+    return { text, hidden }
+  }
+
+  function commandKeyReply({ text, ask, hidden }: CommandKeyReply): Reply {
+    if (ask) question = ask
+    return { text, hidden }
   }
 
   function accessReply({ text, ask }: AccessReply): Reply {
@@ -352,6 +380,13 @@ export function createApp(deps: AppDeps) {
         return ordersReply(await orders.commit(line.slice(name.length).trim()))
       case '/push':
         return ordersReply(await orders.push(line.slice(name.length).trim()))
+      case '/ejecutar':
+        // Las comillas y los espacios, tal como se escribieron.
+        return ordersReply(await orders.execute(line.slice(name.length).trim()))
+      case '/clave-comandos':
+        return commandKeyReply(await commandKey.run(argument))
+      case '/salida':
+        return { text: savedOutput(argument) }
       case '/ordenes':
         return ordersReply(await orders.list())
       case '/aprobar':
@@ -407,6 +442,11 @@ export function createApp(deps: AppDeps) {
       work?.start()
       return { text: `Entraste. ${STATE_TEXT[state]}` }
     }
+    // Las claves de comandos, igual: tal cual se escribieron.
+    if (pending.kind === 'clave-nueva' || pending.kind === 'clave-repetida') {
+      return commandKeyReply(await commandKey.answer(pending, raw))
+    }
+    if (pending.kind === 'clave-comando') return ordersReply(await orders.answerKey(pending, raw))
     if (line.startsWith('/')) return null
     switch (pending.kind) {
       case 'correo':

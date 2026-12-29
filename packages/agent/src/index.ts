@@ -15,5 +15,10 @@ export * from './policy/roots.js'
 export * from './store/history.js'
 export * from './vault/vault.js'
 export { APPLY_ACTION, changesSchema, type Changes } from './project/changes.js'
+export { COMMAND_ACTION, commandSchema } from './project/command.js'
+export {
+  commandProof, deriveCommandKey, MIN_COMMAND_KEY, rememberYes, removeCommandKey, saveCommandKey,
+} from './project/command-approval.js'
 export { COMMIT_ACTION, commitSchema } from './project/commit.js'
+export { readOutput } from './project/output.js'
 export { PUSH_ACTION, pushSchema } from './project/push.js'

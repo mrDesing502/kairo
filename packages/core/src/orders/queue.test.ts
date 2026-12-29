@@ -213,4 +213,20 @@ describe('createSupabaseQueue', () => {
       'use_approval', 'finish_order',
     ])
   })
+
+  it('la prueba de la clave viaja solo si la hay, y vuelve en approvalsFor', async () => {
+    const proof = 'b'.repeat(64)
+    const signed = { id: id(3), order_id: id(1), action: 'a', preview: {}, payload_hash: 'a'.repeat(64), status: 'aprobada', proof }
+    const { client, calls, selected } = fakeClient({}, { approvals: [signed, { ...signed, proof: null }] })
+    const queue = createSupabaseQueue(client)
+    await queue.resolveApproval(id(3), true)
+    await queue.resolveApproval(id(3), true, proof)
+    expect(calls.map((call) => call.args)).toEqual([
+      { p_id: id(3), p_approve: true },
+      { p_id: id(3), p_approve: true, p_proof: proof },
+    ])
+    expect((await queue.approvalsFor(id(1))).map((each) => each.proof)).toEqual([proof, null])
+    await queue.approvals()
+    expect(selected.map((each) => each.columns.split(',').includes('proof'))).toEqual([true, false])
+  })
 })

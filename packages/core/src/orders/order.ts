@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { canonical } from '../record/canonical.js'
 import { hasUnstorableText } from '../record/text.js'
+import { splitCommand, type CommandError } from './command.js'
 import { DEVICES, type Device } from '../tasks/task.js'
 
 export const CAPABILITIES = ['claude', 'n8n', 'vault'] as const
@@ -38,6 +39,8 @@ export type Approval = {
   preview: unknown
   payloadHash: string
   status: (typeof APPROVAL_STATUSES)[number]
+  /** La prueba de la clave de comandos, si se aprobó desde otro equipo. */
+  proof?: string | null
 }
 
 /** Lectura: sin límites de largo, para no esconder lo que la base ya aceptó. */
@@ -64,6 +67,7 @@ export const approvalSchema: z.ZodType<Approval> = z.object({
   preview: z.unknown(),
   payloadHash: z.string(),
   status: z.enum(APPROVAL_STATUSES),
+  proof: z.string().nullable().optional(),
 })
 
 const storable = (value: string) => !hasUnstorableText(value)
@@ -113,18 +117,28 @@ export function payloadHash(action: string, preview: unknown, sha256: (text: str
 }
 
 /** Lo que pide una orden `trabajo`. Solo `trabajo` la hace Claude. */
-export type GitRequest =
+export type WorkRequest =
   | { kind: 'trabajo' }
   | { kind: 'commit'; message: string }
   | { kind: 'push' }
-  | { kind: 'invalido'; reason: 'sin_mensaje' | 'mensaje_no_guardable' | 'push_con_texto' }
+  | { kind: 'ejecutar'; args: string[] }
+  | {
+      kind: 'invalido'
+      reason: 'sin_mensaje' | 'mensaje_no_guardable' | 'push_con_texto' | 'comando_no_guardable' | CommandError
+    }
 
-/** La única lectura de `/commit <mensaje>` y `/push`, para la CLI y el ejecutor. */
-export function parseGitRequest(request: string): GitRequest {
-  const found = /^\/(commit|push)(?:\s+([\s\S]*))?$/i.exec(request.trim())
+/** La única lectura de `/commit <mensaje>`, `/push` y `/ejecutar <comando>`, para la CLI y el ejecutor. */
+export function parseWorkRequest(request: string): WorkRequest {
+  const found = /^\/(commit|push|ejecutar)(?:\s+([\s\S]*))?$/i.exec(request.trim())
   if (!found) return { kind: 'trabajo' }
+  const verb = found[1]?.toLowerCase()
   const rest = (found[2] ?? '').trim()
-  if (found[1]?.toLowerCase() === 'push') return rest ? { kind: 'invalido', reason: 'push_con_texto' } : { kind: 'push' }
+  if (verb === 'push') return rest ? { kind: 'invalido', reason: 'push_con_texto' } : { kind: 'push' }
+  if (verb === 'ejecutar') {
+    if (!storable(rest)) return { kind: 'invalido', reason: 'comando_no_guardable' }
+    const split = splitCommand(rest)
+    return split.ok ? { kind: 'ejecutar', args: split.args } : { kind: 'invalido', reason: split.reason }
+  }
   if (!rest) return { kind: 'invalido', reason: 'sin_mensaje' }
   if (!storable(rest)) return { kind: 'invalido', reason: 'mensaje_no_guardable' }
   return { kind: 'commit', message: rest }
