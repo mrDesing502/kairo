@@ -1,6 +1,6 @@
 /**
- * Quién dijo «sí» a un comando. La nube no basta: con la sesión robada se puede marcar `aprobada`. Vale el «sí»
- * dado en este equipo, o una prueba hecha con la clave de comandos, que solo conoce la persona.
+ * Quién dijo «sí». La nube no basta: con la sesión robada se puede marcar `aprobada`. Vale el «sí» dado en este
+ * equipo, o una prueba hecha con una clave que solo conoce la persona: la de comandos o la de sesión (`session-key`).
  */
 import { canonical } from '@kairo/core'
 import { createHmac, scrypt, timingSafeEqual } from 'node:crypto'
@@ -10,10 +10,11 @@ import { refuse } from './refused.js'
 
 export const MIN_COMMAND_KEY = 12
 
+// El nombre es de cuando solo había comandos; la firma guardada incluye la acción.
 const YES_KEY = 'comandos-aprobados'
 const KEY = 'clave-comandos'
 const MAX_YES = 200
-const MAX_FAILURES = 5
+export const MAX_FAILURES = 5
 // Fija: la misma frase tiene que dar la misma clave en el equipo que aprueba y en el que ejecuta.
 const SALT = 'kairo:clave-comandos:v1'
 const DOMAIN = 'kairo:aprobar-comando:v1'
@@ -31,17 +32,31 @@ const keySchema = z.strictObject({
   fallos: z.array(z.string()).max(MAX_FAILURES),
 })
 
-export function deriveCommandKey(phrase: string): Promise<Buffer> {
+/** scrypt con el mismo coste para todas las claves; cada tipo de clave usa su sal. */
+export function deriveKey(phrase: string, salt: string): Promise<Buffer> {
   return new Promise((resolve, reject) => {
-    scrypt(phrase.normalize('NFC'), SALT, 32, COST, (error, key) => (error ? reject(error) : resolve(key)))
+    scrypt(phrase.normalize('NFC'), salt, 32, COST, (error, key) => (error ? reject(error) : resolve(key)))
   })
 }
 
-const mac = (key: Buffer, { approvalId, orderId, hash }: CommandApproval) =>
-  createHmac('sha256', key).update(canonical([DOMAIN, approvalId, orderId, hash])).digest()
+export const deriveCommandKey = (phrase: string): Promise<Buffer> => deriveKey(phrase, SALT)
+
+const mac = (key: Buffer, domain: string, { approvalId, orderId, hash }: CommandApproval) =>
+  createHmac('sha256', key).update(canonical([domain, approvalId, orderId, hash])).digest()
+
+/** La prueba para esa aprobación; cada tipo de clave usa su dominio, así una no sirve para la otra. */
+export const proofFor = (key: Buffer, domain: string, approval: CommandApproval): string =>
+  mac(key, domain, approval).toString('hex')
+
+/** En tiempo constante. */
+export function proofMatches(key: Buffer, domain: string, approval: CommandApproval, proof: string): boolean {
+  const given = Buffer.from(proof, 'hex')
+  const expected = mac(key, domain, approval)
+  return proof.length === 64 && given.length === expected.length && timingSafeEqual(given, expected)
+}
 
 /** Lo que se manda a la nube al aprobar desde otro equipo: solo sirve para esa aprobación. */
-export const commandProof = (key: Buffer, approval: CommandApproval): string => mac(key, approval).toString('hex')
+export const commandProof = (key: Buffer, approval: CommandApproval): string => proofFor(key, DOMAIN, approval)
 
 /** `false` si es demasiado corta. Guarda solo la derivada y desbloquea. */
 export async function saveCommandKey(local: LocalState, phrase: string): Promise<boolean> {
@@ -80,12 +95,23 @@ async function storedKey(local: LocalState) {
   }
 }
 
-/** Se niega si no hay un «sí» de este equipo ni una prueba válida de la clave. */
-export async function requireCommandYes(local: LocalState, approval: CommandApproval, proof: string | null): Promise<void> {
-  const here = (await yeses(local)).some(
+/** Un «no» posterior retira el «sí» que hubiera: si no, seguiría valiendo aunque la nube no llegara a enterarse. */
+export async function forgetYes(local: LocalState, approvalId: string): Promise<void> {
+  const all = await yeses(local)
+  const kept = all.filter((each) => each.approvalId !== approvalId)
+  if (kept.length !== all.length) await local.set(YES_KEY, JSON.stringify(kept))
+}
+
+/** Si el «sí» a justo esto se dio en este equipo. */
+export async function saidYes(local: LocalState, approval: CommandApproval): Promise<boolean> {
+  return (await yeses(local)).some(
     (each) => each.approvalId === approval.approvalId && each.orderId === approval.orderId && each.hash === approval.hash,
   )
-  if (here) return
+}
+
+/** Se niega si no hay un «sí» de este equipo ni una prueba válida de la clave. */
+export async function requireCommandYes(local: LocalState, approval: CommandApproval, proof: string | null): Promise<void> {
+  if (await saidYes(local, approval)) return
   if (!proof) {
     refuse('Ese comando no se aprobó en este equipo: apruébalo aquí, o desde otro con la clave de comandos.')
   }
@@ -95,9 +121,7 @@ export async function requireCommandYes(local: LocalState, approval: CommandAppr
   }
   // Una aprobación que ya falló no vuelve a probarse ni a contar.
   const failed = fallos.includes(approval.approvalId)
-  const given = Buffer.from(proof, 'hex')
-  const expected = mac(Buffer.from(clave, 'hex'), approval)
-  const valid = !failed && proof.length === 64 && given.length === expected.length && timingSafeEqual(given, expected)
+  const valid = !failed && proofMatches(Buffer.from(clave, 'hex'), DOMAIN, approval, proof)
   const next = valid ? [] : failed ? fallos : [...fallos, approval.approvalId]
   if (next.length !== fallos.length) await local.set(KEY, JSON.stringify({ clave, fallos: next }))
   if (!valid) refuse('La clave de comandos no coincide: no se ejecuta.')

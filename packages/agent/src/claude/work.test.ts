@@ -1,4 +1,4 @@
-import type { Approval, Order } from '@kairo/core'
+import { payloadHash, type Approval, type Order } from '@kairo/core'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
@@ -9,7 +9,9 @@ import { dirname, join, relative } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { Job, Outcome } from '../worker/worker.js'
 import type { HistoryEntry } from '../store/history.js'
+import { commandProof, deriveCommandKey, rememberYes, saveCommandKey } from '../project/command-approval.js'
 import { rememberProposal } from '../project/proposals.js'
+import { createSessionKey, deriveSessionKey, sessionProof, type SessionKey } from '../project/session-key.js'
 import type { ClaudeOptions, ClaudeResult } from './runner.js'
 import { createProjectWork } from './work.js'
 
@@ -153,10 +155,15 @@ const copies = () => {
   return existsSync(folder) ? readdirSync(folder) : []
 }
 
-const work = (run: (opts: ClaudeOptions) => Promise<ClaudeResult>) =>
+const work = (run: (opts: ClaudeOptions) => Promise<ClaudeResult>, sessionKey?: SessionKey) =>
   createProjectWork({
     local, sha256, dataFolder: join(base, 'datos'), history: { add: (entry) => void history.push(entry) }, run, tempDir: temp, gitEnv,
+    sessionKey,
   })
+
+/** El «sí» dado en este equipo, como lo anota `/aprobar`. */
+const yes = (preview: unknown, action = 'aplicar-cambios') =>
+  rememberYes(local, { approvalId: 'a1', orderId: order().id, hash: payloadHash(action, preview, sha256) })
 
 /** Todo lo del proyecto, incluido `.git`, menos las marcas de tiempo. */
 function snapshot(dir = project): Record<string, string> {
@@ -179,6 +186,7 @@ async function propose(act: (hands: Hands) => Promise<void> | void, patch: Parti
 /** Con `forged`, como si este equipo hubiera propuesto justo eso: así se prueban las comprobaciones del diff. */
 async function apply(preview: unknown, patch: Partial<Order> = {}, action = 'aplicar-cambios', forged = false) {
   if (forged) await rememberProposal(local, order().id, action, preview, sha256)
+  await yes(preview, action)
   const second = job([approved(preview, action)], patch)
   const outcome = await work(async () => {
     throw new Error('Al aplicar no se llama a Claude.')
@@ -503,6 +511,7 @@ describe('lo que se aprueba tiene que venir de este equipo', () => {
   it('también dentro del efecto se exige lo propuesto', async () => {
     createRepo({ 'a.txt': 'a\n' })
     const { preview } = await propose((hands) => void hands.write('a.txt', 'b\n'))
+    await yes(preview)
     const value = job([approved(preview)])
     value.value.withApproval = async (_approval, _action, content, effect) => {
       values.delete('propuestas')
@@ -519,6 +528,118 @@ describe('lo que se aprueba tiene que venir de este equipo', () => {
     expect(failed(outcome)).toMatch(/lista de archivos/)
     expect(used).toEqual([])
     expect(read('a.txt')).toBe('a\n')
+  })
+})
+
+describe('quién dijo «sí» a un cambio', { timeout: 60_000 }, () => {
+  /** Un cambio propuesto en este equipo, esperando un «sí». */
+  async function proposed() {
+    createRepo({ 'a.txt': 'a\n' })
+    const { preview } = await propose((hands) => void hands.write('a.txt', 'b\n'))
+    const hash = payloadHash('aplicar-cambios', preview, sha256)
+    return { preview, hash }
+  }
+
+  /** La prueba que mandaría otro equipo con la clave escrita. */
+  async function proofWith(phrase: string, hash: string, approvalId = 'a1', orderId = order().id) {
+    return sessionProof(present(await deriveSessionKey(phrase)), { approvalId, orderId, hash })
+  }
+
+  async function attempt(preview: unknown, sessionKey?: SessionKey, proof: string | null = null, id = 'a1') {
+    const value = job([{ ...approved(preview), id, proof }])
+    const outcome = await work(async () => {
+      throw new Error('Al aplicar no se llama a Claude.')
+    }, sessionKey).execute(value.value)
+    return { outcome, used: value.used }
+  }
+
+  /** No aplica ni gasta la aprobación. */
+  async function rejected(result: Promise<Awaited<ReturnType<typeof attempt>>>) {
+    const { outcome, used } = await result
+    const reason = failed(outcome)
+    expect(used).toEqual([])
+    expect(read('a.txt')).toBe('a\n')
+    return reason
+  }
+
+  async function applied(result: Promise<Awaited<ReturnType<typeof attempt>>>, id = 'a1') {
+    const { outcome, used } = await result
+    expect(outcome).toMatchObject({ status: 'hecha' })
+    expect(used).toEqual([id])
+    expect(read('a.txt')).toBe('b\n')
+  }
+
+  it('un «sí» que solo está en la nube no aplica ni gasta la aprobación, con o sin clave de sesión', async () => {
+    const { preview } = await proposed()
+    expect(await rejected(attempt(preview))).toMatch(/no se aprobó en este equipo/)
+    expect(await rejected(attempt(preview, createSessionKey()))).toMatch(/no se aprobó en este equipo/)
+  })
+
+  it('con el «sí» local se aplica, también tras reiniciar (otra clave de sesión)', async () => {
+    const { preview } = await proposed()
+    await yes(preview)
+    await applied(attempt(preview, createSessionKey()))
+  })
+
+  it('un «sí» local a otro contenido no vale', async () => {
+    const { preview } = await proposed()
+    await yes({ ...preview, resumen: 'otro' })
+    await rejected(attempt(preview))
+  })
+
+  it('con la prueba de la clave de sesión se aplica', async () => {
+    const { preview, hash } = await proposed()
+    const sessionKey = createSessionKey()
+    await applied(attempt(preview, sessionKey, await proofWith(sessionKey.phrase, hash)))
+  })
+
+  it.each<[string, (phrase: string, hash: string) => Promise<string>]>([
+    ['de otra aprobación', (phrase, hash) => proofWith(phrase, hash, 'a2')],
+    ['de otra orden', (phrase, hash) => proofWith(phrase, hash, 'a1', '22222222-2222-4222-8222-222222222222')],
+    ['de otro contenido', (phrase) => proofWith(phrase, 'f'.repeat(64))],
+    ['de otra sesión', (_phrase, hash) => proofWith(createSessionKey().phrase, hash)],
+    ['de la clave de comandos', async (phrase, hash) => {
+      await saveCommandKey(local, phrase)
+      return commandProof(await deriveCommandKey(phrase), { approvalId: 'a1', orderId: order().id, hash })
+    }],
+    ['que no es hexadecimal', async () => 'no es una prueba'],
+  ])('una prueba %s no aplica', async (_name, forge) => {
+    const { preview, hash } = await proposed()
+    const sessionKey = createSessionKey()
+    const proof = await forge(sessionKey.phrase, hash)
+    expect(await rejected(attempt(preview, sessionKey, proof))).toMatch(/no coincide.*reinici/i)
+  })
+
+  it('sin clave de sesión en este equipo, ninguna prueba vale', async () => {
+    const { preview, hash } = await proposed()
+    const proof = await proofWith(createSessionKey().phrase, hash)
+    expect(await rejected(attempt(preview, undefined, proof))).toMatch(/no se aprobó en este equipo/)
+  })
+
+  it('tras 5 aprobaciones con una prueba mala se bloquea hasta reiniciar; el «sí» local sigue valiendo', async () => {
+    const { preview, hash } = await proposed()
+    const sessionKey = createSessionKey()
+    const good = (id: string) => proofWith(sessionKey.phrase, hash, id)
+    const bad = 'f'.repeat(64)
+    for (let n = 1; n <= 4; n += 1) await rejected(attempt(preview, sessionKey, bad, `m${n}`))
+    // La que ya falló no se prueba otra vez, aunque ahora traiga la buena, ni cuenta.
+    expect(await rejected(attempt(preview, sessionKey, await good('m4'), 'm4'))).toMatch(/no coincide/)
+    // Sin prueba no se cuenta.
+    await rejected(attempt(preview, sessionKey, null, 'sin'))
+    expect(await rejected(attempt(preview, sessionKey, bad, 'm5'))).toMatch(/no coincide/)
+    expect(await rejected(attempt(preview, sessionKey, await good('a1')))).toMatch(/bloqueada/)
+    await yes(preview)
+    await applied(attempt(preview, sessionKey))
+  })
+
+  it('la clave de sesión no queda en el estado local, el historial ni el resultado', async () => {
+    const { preview, hash } = await proposed()
+    const sessionKey = createSessionKey()
+    const wrong = await attempt(preview, sessionKey, 'f'.repeat(64), 'm1')
+    const right = await attempt(preview, sessionKey, await proofWith(sessionKey.phrase, hash))
+    const seen = JSON.stringify([[...values], history, wrong.outcome, right.outcome, preview])
+    const derived = present(await deriveSessionKey(sessionKey.phrase)).toString('hex')
+    for (const secret of [sessionKey.phrase, derived]) expect(seen).not.toContain(secret)
   })
 })
 

@@ -39,7 +39,7 @@ export type Approval = {
   preview: unknown
   payloadHash: string
   status: (typeof APPROVAL_STATUSES)[number]
-  /** La prueba de la clave de comandos, si se aprobó desde otro equipo. */
+  /** La prueba de la clave de comandos o de la de sesión, si se aprobó desde otro equipo. */
   proof?: string | null
 }
 

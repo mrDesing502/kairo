@@ -45,7 +45,7 @@ export interface OrderQueue {
     preview: unknown
     payloadHash: string
   }): Promise<void>
-  /** `proof`: la de la clave de comandos, al aprobar desde otro equipo. */
+  /** `proof`: la de la clave de comandos o de sesión, al aprobar desde otro equipo. */
   resolveApproval(id: string, approve: boolean, proof?: string): Promise<void>
   useApproval(id: string, claimToken: string, payloadHash: string): Promise<void>
   finish(id: string, claimToken: string, status: 'hecha' | 'fallida', result: string | null): Promise<void>

@@ -19,7 +19,7 @@ import { createHash } from 'node:crypto'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { commandProof, deriveCommandKey } from '@kairo/agent'
+import { commandProof, deriveCommandKey, deriveSessionKey, saidYes, sessionProof } from '@kairo/agent'
 import { describe, expect, it } from 'vitest'
 import { createApp, type AppDeps, type Cloud } from './app.js'
 
@@ -856,7 +856,7 @@ describe('CLI · aprobar un comando', () => {
     expect(log).toEqual([])
   })
 
-  it.each(['correo-enviar', 'hacer-commit', 'hacer-push', 'aplicar-cambios'])('%s se aprueba desde cualquier equipo sin clave', async (action) => {
+  it.each(['correo-enviar', 'hacer-commit', 'hacer-push'])('%s se aprueba desde cualquier equipo sin clave', async (action) => {
     const other = { ...command(), action, payloadHash: payloadHash(action, preview, sha256) }
     const { say, log, local } = await on('pc', 'mac', [other])
     expect(await say('/aprobar')).not.toContain('clave')
@@ -901,5 +901,220 @@ describe('CLI · aprobar un comando', () => {
     const { app, say } = setup(null, null, 'telefono')
     expect((await app.handle('/clave-comandos')).hidden).toBeFalsy()
     expect(await say('/ayuda')).toContain('/clave-comandos [quitar]')
+  })
+})
+
+describe('CLI · aprobar un cambio de Claude', { timeout: 60_000 }, () => {
+  const PHRASE = 'faro gato hielo isla junco'
+  const preview = {
+    proyecto: 'juguete', carpeta: '/x/juguete', base: 'a'.repeat(40), archivos: ['a.txt'], resumen: 'r', avisos: [],
+    diff: 'diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-x\n+y\n',
+  }
+  const hash = payloadHash('aplicar-cambios', preview, sha256)
+  const change = (): Approval => ({ id: APPROVAL, orderId: ORDER, action: 'aplicar-cambios', preview, payloadHash: hash, status: 'pendiente' })
+
+  async function on(device: Device, runsOn: Device | null, orders = [anOrder({ type: 'trabajo', device: runsOn })]) {
+    const approvals = [change()]
+    const fake = fakeQueue(orders, approvals)
+    const local = memoryLocal()
+    const context = setup(fakeCloud().cloud, fake.queue, device, local)
+    await login(context.say)
+    return { ...context, ...fake, local, approvals }
+  }
+
+  it('en el equipo que hizo el cambio, el «sí» queda anotado aquí antes de ir a la nube', async () => {
+    const { say, log, local, queue } = await on('pc', 'pc')
+    const send = queue.resolveApproval
+    let before = ''
+    queue.resolveApproval = async (...args) => {
+      before = JSON.stringify([...local.values])
+      return send(...args)
+    }
+    expect(await say('/aprobar')).not.toContain('clave')
+    expect(await say('sí')).toContain('Aprobada')
+    expect(log).toEqual([['resolve', APPROVAL, true]])
+    for (const part of [APPROVAL, ORDER, hash]) expect(before).toContain(part)
+  })
+
+  it.each<[Device, Device | null]>([['telefono', 'mac'], ['mac', 'pc'], ['pc', null]])(
+    'desde %s, si corre en %s, avisa, pide la clave de sesión oculta y manda solo la prueba',
+    async (device, runsOn) => {
+      const { app, say, log, local } = await on(device, runsOn)
+      const shown = await say('/aprobar')
+      expect(shown.indexOf('pediré la clave de sesión')).toBeGreaterThan(shown.indexOf('Diff completo:'))
+      const asked = await app.handle('sí')
+      expect(asked.hidden).toBe(true)
+      expect(asked.text).toContain('Clave de sesión')
+      expect(log).toEqual([])
+      const reply = await say('  Faro-Gato  HIELO isla júnco ')
+      expect(reply).toContain('Aprobada')
+      expect(reply).toContain('no se aplicará')
+      const key = await deriveSessionKey(PHRASE)
+      if (!key) throw new Error('Falta')
+      expect(log).toEqual([['resolve', APPROVAL, true, sessionProof(key, { approvalId: APPROVAL, orderId: ORDER, hash })]])
+      expect(local.values.size).toBe(0)
+      expect(JSON.stringify([reply, asked.text, log]).toLowerCase()).not.toContain('faro')
+    },
+  )
+
+  it('si la orden no se encuentra, se trata como de otro equipo', async () => {
+    const { say, local } = await on('pc', 'pc', [])
+    expect(await say('/aprobar')).toContain('pediré la clave de sesión')
+    expect(await say('sí')).toContain('Clave de sesión')
+    expect(local.values.size).toBe(0)
+  })
+
+  it.each<[string, string, string]>([
+    ['vacía', '', 'sigue pendiente'],
+    ['de cuatro palabras', 'faro gato hielo isla', '5 palabras'],
+    ['que empieza por «/»', '/ayuda', '5 palabras'],
+  ])('con una clave %s no aprueba nada', async (_name, typed, message) => {
+    const { say, log } = await on('pc', 'mac')
+    await say('/aprobar')
+    await say('sí')
+    const reply = await say(typed)
+    expect(reply).toContain('No aprobé nada')
+    expect(reply).toContain(message)
+    expect(log).toEqual([])
+  })
+
+  it('si el contenido cambia mientras se escribe la clave, no aprueba', async () => {
+    const { say, log, approvals } = await on('pc', 'mac')
+    await say('/aprobar')
+    await say('sí')
+    const other = { ...preview, resumen: 'otro' }
+    approvals[0] = { ...change(), preview: other, payloadHash: payloadHash('aplicar-cambios', other, sha256) }
+    expect(await say(PHRASE)).toContain('cambió')
+    expect(log).toEqual([])
+  })
+
+  it.each<[string, string]>([
+    ['ajena a la lista', 'una frase larga y mía'],
+    ['con una errata', 'faro gato hielo isla juncos'],
+  ])('5 palabras, %s: no llama a la nube, sigue pendiente y no repite lo escrito', async (_name, typed) => {
+    const { say, log, queue } = await on('pc', 'mac')
+    await say('/aprobar')
+    await say('sí')
+    let reads = 0
+    const read = queue.approvals
+    queue.approvals = async () => {
+      reads += 1
+      return read()
+    }
+    const reply = await say(typed)
+    expect(reply).toContain('No aprobé nada; sigue pendiente')
+    expect(reply).toContain('no es de la clave')
+    for (const word of typed.split(' ').filter((each) => each.length > 3)) expect(reply).not.toContain(word)
+    expect([reads, log]).toEqual([0, []])
+  })
+
+  it('con la clave a medio escribir, el tic no muestra nada', async () => {
+    const { app, say } = await on('pc', 'mac')
+    await say('/aprobar')
+    await say('sí')
+    expect(await app.tick()).toBe('')
+  })
+})
+
+describe('CLI · /clave-sesion', () => {
+  const PHRASE = 'faro gato hielo isla junco'
+  const work = {
+    start: () => {}, pause: async () => {}, resume: () => {}, stop: async () => {}, status: () => 'activo', notices: () => [],
+  }
+
+  function withKey(device: Device = 'pc', signIn: Cloud['signIn'] = async () => null) {
+    const local = memoryLocal()
+    const written: string[] = []
+    const app = createApp({
+      store: createMemoryStore(), local, clock: createClock('pc', () => NOW.getTime()), cloud: fakeCloud({ signIn }).cloud,
+      queue: null, outbox: createMemoryOutbox(), sha256, device, now: () => NOW, newId: () => uuid(1), work,
+      sessionKey: { phrase: PHRASE },
+      history: { add: (entry) => void written.push(JSON.stringify(entry)), list: () => [] },
+    })
+    const say = async (line: string) => (await app.handle(line)).text
+    return { say, local, written }
+  }
+
+  it('se muestra al entrar y se puede volver a ver, sin guardarse en ningún sitio', async () => {
+    const { say, local, written } = withKey()
+    const before = await say('/clave-sesion')
+    expect(before).toContain('/entrar')
+    expect(before).not.toContain('faro')
+    expect(await login(say)).toContain(PHRASE)
+    expect(await say('/clave-sesion')).toContain(PHRASE)
+    expect(JSON.stringify([[...local.values], written])).not.toContain('faro')
+  })
+
+  it('si no entra, no se muestra', async () => {
+    const { say } = withKey('pc', async () => 'Correo o contraseña incorrectos.')
+    expect(await login(say)).not.toContain('faro')
+    expect(await say('/clave-sesion')).not.toContain('faro')
+  })
+
+  it('en el teléfono o sin ejecutor lo explica, y la ayuda lo incluye', async () => {
+    expect(await setup(null, null, 'telefono').say('/clave-sesion')).toContain('teléfono')
+    const signed = setup(fakeCloud().cloud)
+    expect(await login(signed.say)).not.toContain('Clave de sesión')
+    expect(await signed.say('/clave-sesion')).toContain('no ejecuta')
+    expect(await signed.say('/ayuda')).toContain('/clave-sesion')
+  })
+})
+
+describe('CLI · retirar un «sí»', () => {
+  const preview = { proyecto: 'juguete' }
+
+  describe.each(['ejecutar-comando', 'aplicar-cambios'])('%s', (action) => {
+    const hash = payloadHash(action, preview, sha256)
+    const signed = { approvalId: APPROVAL, orderId: ORDER, hash }
+
+    /** Ya contestó «sí» y la nube no respondió: el «sí» quedó aquí. */
+    async function lost() {
+      const approval: Approval = { id: APPROVAL, orderId: ORDER, action, preview, payloadHash: hash, status: 'pendiente' }
+      const fake = fakeQueue([anOrder({ type: 'trabajo', device: 'pc' })], [approval])
+      const local = memoryLocal()
+      const context = setup(fakeCloud().cloud, fake.queue, 'pc', local)
+      await login(context.say)
+      await context.say('/aprobar')
+      fake.control.fail = new RemoteError('sin_conexion')
+      const send = fake.queue.approvals
+      // La relectura funciona; falla el envío.
+      fake.queue.approvals = async () => [approval]
+      fake.queue.orders = async () => [anOrder({ type: 'trabajo', device: 'pc' })]
+      const reply = await context.say('sí')
+      fake.queue.approvals = send
+      return { ...context, ...fake, local, reply }
+    }
+
+    it('si la nube falla tras el «sí», avisa de que quedó anotado y cómo retirarlo, sin borrarlo', async () => {
+      const { reply, local } = await lost()
+      expect(reply).toContain('Sin conexión')
+      expect(reply).toContain('quedó anotado en este equipo')
+      expect(reply).toContain('/rechazar')
+      expect(reply).toContain('/aprobar')
+      expect(await saidYes(local, signed)).toBe(true)
+    })
+
+    it('un «no» posterior lo retira', async () => {
+      const { say, local, control } = await lost()
+      control.fail = null
+      await say('/aprobar')
+      expect(await say('no')).toContain('No aprobé')
+      expect(await saidYes(local, signed)).toBe(false)
+    })
+
+    it.each([true, false])('/rechazar lo retira antes de ir a la nube (falla: %s)', async (fails) => {
+      const { say, local, control, queue } = await lost()
+      control.fail = null
+      const send = queue.resolveApproval
+      let during: boolean | null = null
+      queue.resolveApproval = async (...args) => {
+        during = await saidYes(local, signed)
+        if (fails) throw new RemoteError('sin_conexion')
+        return send(...args)
+      }
+      expect(await say('/rechazar')).toContain(fails ? 'Sin conexión' : 'Rechazada')
+      expect(during).toBe(false)
+      expect(await saidYes(local, signed)).toBe(false)
+    })
   })
 })

@@ -17,8 +17,12 @@ export * from './vault/vault.js'
 export { APPLY_ACTION, changesSchema, type Changes } from './project/changes.js'
 export { COMMAND_ACTION, commandSchema } from './project/command.js'
 export {
-  commandProof, deriveCommandKey, MIN_COMMAND_KEY, rememberYes, removeCommandKey, saveCommandKey,
+  commandProof, deriveCommandKey, forgetYes, MIN_COMMAND_KEY, rememberYes, removeCommandKey, saidYes, saveCommandKey,
 } from './project/command-approval.js'
 export { COMMIT_ACTION, commitSchema } from './project/commit.js'
 export { readOutput } from './project/output.js'
+export {
+  createSessionKey, deriveSessionKey, normalizeSessionPhrase, SESSION_WORDS, sessionPhraseProblem, sessionProof,
+  type SessionKey,
+} from './project/session-key.js'
 export { PUSH_ACTION, pushSchema } from './project/push.js'
