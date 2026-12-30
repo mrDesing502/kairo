@@ -195,7 +195,7 @@ export function createApp(deps: AppDeps) {
     },
   })
 
-  const access = createAccessCommands({ store, local, history, dataFolder, clock, device, now, baseDir, syncLater })
+  const access = createAccessCommands({ store, local, history, dataFolder, clock, now, baseDir, syncLater })
 
   /** Preguntas cuya respuesta es un secreto. */
   const SECRET: Question['kind'][] = ['clave', 'clave-nueva', 'clave-repetida', 'clave-comando', 'clave-sesion']

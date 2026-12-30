@@ -72,8 +72,8 @@ describe('/carpetas', () => {
 })
 
 describe('/vault', () => {
-  it('se configura y se quita con confirmación', async () => {
-    const { say, store } = setup()
+  it.each(['pc', 'mac'] as const)('en %s se configura y se quita con confirmación', async (device) => {
+    const { say, store } = setup(device)
     expect(await say('/vault')).toContain('No hay vault')
     expect(await say('/vault usar mi vault')).toContain(vault)
     expect(await say('sí')).toContain('Vault configurado')
@@ -81,12 +81,6 @@ describe('/vault', () => {
     expect(await say('/vault quitar')).toContain('Vault quitado')
     expect(await say('/vault')).toContain('No hay vault')
     expect(store.history.list(2).map((each) => each.action)).toEqual(['vault-quitar', 'vault-usar'])
-  })
-
-  it('en la Mac no se configura', async () => {
-    const { say } = setup('mac')
-    expect(await say('/vault usar mi vault')).toContain('solo en la PC')
-    expect(await say('sí')).not.toContain('configurado')
   })
 })
 

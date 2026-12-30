@@ -128,9 +128,11 @@ describe('proposeNote', () => {
 })
 
 describe('capabilitiesFor', () => {
-  it('el vault solo existe en la PC y si está configurado', () => {
+  it('el vault existe en la PC y en la Mac, si está configurado', () => {
     expect(capabilitiesFor({ device: 'pc', claude: true, n8n: true, vault: root })).toEqual(['claude', 'n8n', 'vault'])
-    expect(capabilitiesFor({ device: 'mac', claude: true, n8n: false, vault: root })).toEqual(['claude'])
+    expect(capabilitiesFor({ device: 'mac', claude: true, n8n: false, vault: root })).toEqual(['claude', 'vault'])
+    expect(capabilitiesFor({ device: 'mac', claude: true, n8n: false, vault: null })).toEqual(['claude'])
+    expect(capabilitiesFor({ device: 'telefono', claude: false, n8n: false, vault: root })).toEqual([])
     expect(capabilitiesFor({ device: 'pc', claude: false, n8n: false, vault: null })).toEqual([])
   })
 })

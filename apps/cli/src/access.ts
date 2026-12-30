@@ -15,7 +15,6 @@ import {
   wallClock,
   type AnyRec,
   type Clock,
-  type Device,
   type Preferences,
   type Store,
 } from '@kairo/core'
@@ -37,7 +36,6 @@ type Deps = {
   history?: History
   dataFolder?: string
   clock: Clock
-  device: Device
   now: () => Date
   baseDir: string
   syncLater: () => void
@@ -46,7 +44,6 @@ type Deps = {
 /** Holgado para 2000 caracteres: evita leer un archivo enorme. */
 const MAX_BYTES = 16_000
 const CONFIRM = 'Escribe «sí»; cualquier otra respuesta no cambia nada.'
-const PC_ONLY = 'El vault se usa solo en la PC.'
 
 /** «Copiar como ruta» de Windows la trae entre comillas. */
 const unquote = (text: string) => text.replace(/^(["'])(.*)\1$/, '$2')
@@ -58,7 +55,7 @@ function split(argument: string): [string, string] {
 }
 
 export function createAccessCommands(deps: Deps) {
-  const { store, local, history: log, dataFolder, clock, device, now, baseDir, syncLater } = deps
+  const { store, local, history: log, dataFolder, clock, now, baseDir, syncLater } = deps
   const options = { exclude: dataFolder ? [dataFolder] : [] }
   const roots = createRoots(local, options)
 
@@ -137,7 +134,6 @@ export function createAccessCommands(deps: Deps) {
         note('vault-quitar', current)
         return { text: 'Vault quitado.' }
       }
-      if (device !== 'pc') return { text: PC_ONLY }
       if (verb === 'usar' && value) return propose('vault', value, 'Kairo leerá notas de este vault:')
       if (verb !== '') return { text: 'Usa /vault, /vault usar <ruta> o /vault quitar.' }
       return { text: current === null ? 'No hay vault configurado.' : `Vault: ${visible(current)}` }

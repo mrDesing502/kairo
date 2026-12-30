@@ -406,7 +406,7 @@ Se resuelve la ruta real antes de decidir y se niega por defecto. Siempre exclui
 
 - [x] Pruebas que deben **rechazarse**: `..`, enlace simbólico y junction hacia afuera, mayúsculas distintas, nombre corto `PROGRA~1`, ruta UNC, `\\?\`, `archivo.txt:oculto` y una carpeta hermana con el mismo prefijo (`C:\dev\kairo-otro` si se aprobó `C:\dev\kairo`).
 - [x] Las carpetas aprobadas se guardan por equipo y solo se cambian desde la interfaz de Kairo, nunca desde una herramienta de Claude.
-- [x] El vault existe solo en la PC; en la Mac, `vault` no aparece entre sus capacidades. A la nube va únicamente el resumen de preferencias que el usuario aprobó.
+- [x] El vault existe solo en la PC; en la Mac, `vault` no aparece entre sus capacidades. (Cambió el 2026-12-30: también en la Mac, ver [PLAN-openboard.md](PLAN-openboard.md).) A la nube va únicamente el resumen de preferencias que el usuario aprobó.
 
 **Decidido al construir:**
 
@@ -435,7 +435,7 @@ Se resuelve la ruta real antes de decidir y se niega por defecto. Siempre exclui
 
 **Decidido el 2026-12-28 con el usuario:**
 
-- Las aprobaciones, también las notas del vault, se pueden dar desde cualquier equipo. La Mac es el equipo principal para programar. El texto de la nota sube a Supabase antes del «sí»; la nota la escribe la PC, donde vive el vault.
+- Las aprobaciones, también las notas del vault, se pueden dar desde cualquier equipo. La Mac es el equipo principal para programar. El texto de la nota sube a Supabase antes del «sí»; la nota la escribe la PC, donde vive el vault. (Desde el 2026-12-30, la escribe el equipo donde se pide; desde el teléfono, la Mac.)
 - Se hace en tres partes, cada una con su rama y su PR: **11a** cola y ejecutor, **11b** trabajo en proyectos, **11c** Google y vault.
 
 **Parte 11a, cola y ejecutor:**
