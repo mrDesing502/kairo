@@ -9,12 +9,12 @@ const jwt = (role: string) => `x.${Buffer.from(JSON.stringify({ role })).toStrin
 
 describe('readEnv', () => {
   it('sin variables funciona solo en local', () => {
-    expect(readEnv({})).toEqual({ supabase: null, n8n: null })
-    expect(readEnv({ SUPABASE_URL: '', SUPABASE_PUBLISHABLE_KEY: ' ' })).toEqual({ supabase: null, n8n: null })
+    expect(readEnv({})).toEqual({ supabase: null, n8n: null, openboard: null })
+    expect(readEnv({ SUPABASE_URL: '', SUPABASE_PUBLISHABLE_KEY: ' ' })).toEqual({ supabase: null, n8n: null, openboard: null })
   })
 
   it('lee la URL y la clave pública', () => {
-    expect(readEnv({ SUPABASE_URL: URL, SUPABASE_PUBLISHABLE_KEY: KEY })).toEqual({ supabase: { url: URL, key: KEY }, n8n: null })
+    expect(readEnv({ SUPABASE_URL: URL, SUPABASE_PUBLISHABLE_KEY: KEY })).toEqual({ supabase: { url: URL, key: KEY }, n8n: null, openboard: null })
     expect(readEnv({ SUPABASE_URL: 'http://127.0.0.1:54321', SUPABASE_PUBLISHABLE_KEY: jwt('anon') }).supabase).not.toBeNull()
   })
 
@@ -52,6 +52,24 @@ describe('readEnv · n8n', () => {
     ['token con espacios', { N8N_BASE_URL: 'http://127.0.0.1:5678', N8N_TOKEN: 'secreto n8n' }],
   ])('rechaza %s sin repetir el token', (_name, env) => {
     expect(() => readEnv(env)).toThrowError(expect.objectContaining({ message: expect.not.stringContaining('secreto') }))
+  })
+})
+
+describe('readEnv · OpenBoard', () => {
+  it.each([
+    ['win32', 'C:\\Apps\\OpenBoard\\openboard.exe'],
+    ['darwin', '/Users/a/.local/bin/openboard'],
+  ] as const)('lee la ruta absoluta en %s', (platform, path) => {
+    expect(readEnv({ OPENBOARD_BIN: path }, platform).openboard).toBe(path)
+  })
+
+  it.each([
+    ['win32', 'openboard.exe'],
+    ['win32', 'C:\\Apps\\openboard.cmd'],
+    ['win32', '\\\\otro\\c\\openboard.exe'],
+    ['darwin', 'bin/openboard'],
+  ] as const)('rechaza en %s la ruta %s', (platform, path) => {
+    expect(() => readEnv({ OPENBOARD_BIN: path }, platform)).toThrow('OPENBOARD_BIN')
   })
 })
 
