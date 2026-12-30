@@ -1,4 +1,4 @@
-import { startDay } from '@kairo/agent'
+import { startDay, type Notifier } from '@kairo/agent'
 import {
   createClock,
   createMemoryOutbox,
@@ -7,6 +7,7 @@ import {
   focusLogSchema,
   focusMinutes,
   type AnyRec,
+  type Device,
   type Store,
   type Task,
   type TaskFields,
@@ -36,14 +37,14 @@ function memory() {
   }
 }
 
-type Options = { start?: string; disk?: ReturnType<typeof memory>; cloud?: Partial<Cloud>; simulated?: boolean }
+type Options = { start?: string; disk?: ReturnType<typeof memory>; cloud?: Partial<Cloud>; simulated?: boolean; device?: Device; notifier?: Notifier }
 
-function setup({ start = '07:00:00', disk = memory(), cloud, simulated = false }: Options = {}) {
+function setup({ start = '07:00:00', disk = memory(), cloud, simulated = false, device = 'pc', notifier }: Options = {}) {
   let now = at(start)
   let ids = 0
   const syncs: number[] = []
   const { store, local } = disk
-  const clock = createClock('pc', () => now.getTime())
+  const clock = createClock(device, () => now.getTime())
   const app = createApp({
     store,
     local,
@@ -60,7 +61,8 @@ function setup({ start = '07:00:00', disk = memory(), cloud, simulated = false }
     queue: null,
     outbox: createMemoryOutbox(),
     sha256: (text) => `h${[...text].reduce((hash, char) => (hash * 31 + char.charCodeAt(0)) % 1_000_000_007, 7)}`,
-    device: 'pc',
+    device,
+    notifier,
     now: () => now,
     newId: () => `${start}-${(ids += 1)}`,
     baseDir: root,
@@ -222,6 +224,30 @@ describe('CLI · recordatorios', () => {
     await add('mía', { dueOn: DAY, dueTime: '07:01' })
     await add('del teléfono', { dueOn: DAY, dueTime: '07:01', assignee: 'telefono' })
     expect(await run('07:02:00')).toEqual(['Recordatorio (07:01): mía'])
+  })
+
+  it('en la Mac salen todas, en pantalla y en una sola notificación por tic', async () => {
+    const shown: { title: string; body: string }[] = []
+    const { add, app, run } = setup({ device: 'mac', notifier: { show: (notice) => void shown.push(notice), notices: () => [] } })
+    await app.tick()
+    await add('una', { dueOn: DAY, dueTime: '07:01', assignee: 'telefono' })
+    await add('dos', { dueOn: DAY, dueTime: '07:03', assignee: 'pc' })
+    await add('tres', { dueOn: DAY, dueTime: '07:03' })
+    expect(await run('07:04:00')).toEqual([
+      'Recordatorio (07:01): una',
+      'Recordatorio (07:03): dos\nRecordatorio (07:03): tres',
+    ])
+    expect(shown).toEqual([
+      { title: 'Recordatorio (07:01)', body: 'una' },
+      { title: '2 recordatorios', body: 'dos · tres' },
+    ])
+  })
+
+  it('un fallo de las notificaciones se ve en la terminal', async () => {
+    const pending = ['Avisos: falló.']
+    const { app } = setup({ device: 'mac', notifier: { show: () => {}, notices: () => pending.splice(0) } })
+    expect(await app.tick()).toBe('Avisos: falló.')
+    expect(await app.tick()).toBe('')
   })
 
   it('no salen mientras se escribe la contraseña y aparecen después', async () => {

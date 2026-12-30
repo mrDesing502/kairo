@@ -1,4 +1,5 @@
 import {
+  createMacNotifier,
   createN8nClient,
   createOpenboardBridge,
   createOpenboardClient,
@@ -126,10 +127,12 @@ async function main() {
       : null
     board = createBoardControl(bridge && bridge.pass)
   }
+  // Con la hora simulada los avisos son de mentira: solo salen en la terminal.
+  const notifier = device === 'mac' && process.platform === 'darwin' && !simulation ? createMacNotifier() : undefined
   const app = createApp({
     store, local: store.local, clock, cloud, queue, google, outbox: store.outbox, sha256, device, newId: randomUUID,
     now: simulation?.now ?? (() => new Date()), baseDir: process.env.INIT_CWD, simulation,
-    history: store.history, dataFolder: folder, work, sessionKey, board,
+    history: store.history, dataFolder: folder, work, sessionKey, board, notifier,
   })
 
   const terminal = process.stdin.isTTY === true
