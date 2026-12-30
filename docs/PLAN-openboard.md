@@ -97,9 +97,10 @@ Con el comando de Windows y un tablero temporal, el 2026-12-30:
 
 ### Tarea 5: App de Android mínima — `feature/app-android`
 
-- [ ] **Boceto aprobado por el usuario:** campo para anotar y lista de enviadas.
-- [ ] `apps/android` con Expo y `packages/core`; almacén con `expo-sqlite` que pase `runStoreContract` y sesión en `expo-secure-store`.
-- [ ] Mostrar «en la Mac» cuando la tarea tenga `openboardId`.
+- [x] **Boceto aprobado por el usuario** (2026-12-30): campo para anotar y lista de enviadas.
+- [x] `apps/android` con Expo SDK 58 y `packages/core`; almacén con `expo-sqlite` y sesión en `expo-secure-store`. `runStoreContract` pasa en Vitest, con un adaptador sobre `node:sqlite` que imita a `expo-sqlite`.
+- [ ] En un teléfono real: abrir la app, entrar, comprobar el almacén y la sesión, y revisar las pantallas frente al boceto (teclado, tema claro y texto grande).
+- [x] Mostrar «en la Mac» cuando la tarea tenga `openboardId`.
 - [ ] Prueba: anotar en modo avión con la Mac apagada; al reconectar y encenderla, aparece una vez.
 
 ### Tarea 6: Avisos en el celular — `feature/avisos-celular`
