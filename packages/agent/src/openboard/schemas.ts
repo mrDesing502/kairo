@@ -88,8 +88,8 @@ export const changeSchema = z.object({
   project_id: z.string().nullish(),
   op: z.string(),
   field: z.string().optional(),
-  old: z.unknown(),
-  new: z.unknown(),
+  old: z.unknown().optional(),
+  new: z.unknown().optional(),
 })
 
 export const connectorStateSchema = z.object({ connector: z.string(), position: positionSchema })
@@ -102,4 +102,5 @@ export type Card = z.infer<typeof cardSchema>
 export type Connection = z.infer<typeof connectionSchema>
 export type Change = z.infer<typeof changeSchema>
 export type CardPatch = z.input<typeof patchSchema>
+export type CardChange = { restore?: boolean; patch?: CardPatch; archive?: boolean }
 export type NewCard = z.input<typeof newCardSchema>

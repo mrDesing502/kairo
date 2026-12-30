@@ -21,6 +21,8 @@ const shape = {
   doneAt: instant.nullable(),
   topOn: isoDate.nullable(),
   source: z.enum(['voz', 'texto', 'correo', 'calendario', 'proyecto']),
+  /** La tarjeta del tablero de la Mac. Sin valor: nunca llegó allí. */
+  openboardId: z.string().optional(),
 }
 /** Admite campos que añada otra versión de la app. */
 const storedFields = z.looseObject(shape)
