@@ -11,4 +11,6 @@ supabase/.temp/
 supabase/.branches/
 .superpowers/
 graphify-out/
+.expo/
+expo-env.d.ts
 .claude/settings.local.json

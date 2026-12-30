@@ -10,7 +10,7 @@ const message = 'packages/core no puede depender de Node, Electron ni React Nati
 const inSelector = forbidden.replaceAll('/', '\\u002F')
 
 export default defineConfig(
-  globalIgnores(['**/dist/', '**/coverage/', 'graphify-out/', '.superpowers/']),
+  globalIgnores(['**/dist/', '**/coverage/', '**/.expo/', 'graphify-out/', '.superpowers/']),
   js.configs.recommended,
   tseslint.configs.strict,
   {

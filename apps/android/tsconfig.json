@@ -1,0 +1,15 @@
+{
+  "extends": "expo/tsconfig.base",
+  "compilerOptions": {
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "verbatimModuleSyntax": true,
+    "isolatedModules": true,
+    "noImplicitOverride": true,
+    "noFallthroughCasesInSwitch": true,
+    "forceConsistentCasingInFileNames": true,
+    "types": []
+  },
+  "include": ["index.ts", "App.tsx", "env.d.ts", "src"],
+  "exclude": ["src/**/*.test.ts", "src/**/*.test-helper.ts"]
+}
