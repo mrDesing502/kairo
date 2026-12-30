@@ -131,6 +131,36 @@ describe('createOpenboardClient · escrituras', () => {
     expect(calls(1).map((call) => call.tool)).toEqual(['restore_task', 'set_connection_state'])
   })
 
+  it('suelta el enlace colgado en el mismo lote en que crea la tarjeta', async () => {
+    const { api, calls } = fake(batched({ id: 'BAN-9', connector: 'kairo', disconnected: 'BAN-9' }, CARD, LINK, LINK))
+    await expect(api.createLinked(NEW, 'BAN-9')).resolves.toMatchObject({ id: 'BAN-1' })
+    expect(calls().map((call) => [call.tool, call.args.id])).toEqual([
+      ['disconnect_task', 'BAN-9'],
+      ['create_task', undefined],
+      ['connect_task', '$2.id'],
+      ['set_connection_state', '$2.id'],
+    ])
+  })
+
+  it('cambia una tarjeta y lo acordado en un solo lote, en orden', async () => {
+    const { run, api, calls } = fake(batched(CARD, CARD, CARD, LINK), batched(LINK))
+    await api.write('BAN-1', { restore: true, patch: { status: 'todo', title: '$1.x' }, archive: true }, { v: 1 })
+    await api.write('BAN-1', { archive: false }, { v: 1 })
+    expect(run).toHaveBeenCalledTimes(2)
+    expect(calls(0).map((call) => call.tool)).toEqual([
+      'restore_task', 'update_task', 'archive_task', 'set_connection_state',
+    ])
+    expect(calls(0)[1]?.args).toEqual({ id: 'BAN-1', status: 'todo', title: ' $1.x' })
+    expect(calls(1).map((call) => call.tool)).toEqual(['set_connection_state'])
+  })
+
+  it('lee el historial completo, con lo escrito por Kairo', async () => {
+    const change = { seq: 1, at: 1, actor: 'kairo', entity: 'task', entity_id: 'u', op: 'create' }
+    const { run, api } = fake(ran(`${JSON.stringify(change)}\n`))
+    await expect(api.history()).resolves.toEqual([change])
+    expect(run.mock.calls[0]?.[1]).toEqual(['changes', '--since', '0'])
+  })
+
   it('liga una tarjeta existente y cambia lo acordado', async () => {
     const { api, calls } = fake(batched(LINK, LINK), batched(LINK))
     await expect(api.link('BAN-1', 'k1', { v: 1 })).resolves.toEqual(LINK)

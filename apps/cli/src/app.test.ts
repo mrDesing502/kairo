@@ -1118,3 +1118,43 @@ describe('CLI · retirar un «sí»', () => {
     })
   })
 })
+
+describe('CLI · tablero', () => {
+  function withBoard(cloud: Cloud | null) {
+    const log: string[] = []
+    const board: NonNullable<AppDeps['board']> = {
+      tick: (link) => {
+        log.push(link ? 'tic con nube' : 'tic')
+        void link?.before()
+      },
+      status: () => 'Tablero: al día.',
+      notices: () => ['Tablero: aviso'],
+      stop: async () => void log.push('parar'),
+    }
+    const app = createApp({
+      store: createMemoryStore(), local: noLocal, clock: createClock('mac', () => NOW.getTime()), cloud, queue: null,
+      outbox: createMemoryOutbox(), sha256, device: 'mac', now: () => NOW, newId: () => uuid(1), board,
+    })
+    return { app, log, say: async (line: string) => (await app.handle(line)).text }
+  }
+
+  it('cada tic lanza la pasada, muestra sus avisos, sale en /estado y al cerrar se espera', async () => {
+    const { app, say, log } = withBoard(null)
+    expect(await app.tick()).toContain('Tablero: aviso')
+    expect(await say('/estado')).toContain('Tablero: al día.')
+    await app.close()
+    expect(log).toEqual(['tic', 'parar'])
+  })
+
+  it('con sesión la pasada puede sincronizar, y con la contraseña a medias no se muestra nada', async () => {
+    const { cloud } = fakeCloud()
+    const { app, say, log } = withBoard(cloud)
+    await say('/entrar')
+    await say('a@example.com')
+    expect(await app.tick()).toBe('')
+    expect(log).toEqual(['tic'])
+    await say('secreta')
+    await app.tick()
+    expect(log.at(-1)).toBe('tic con nube')
+  })
+})

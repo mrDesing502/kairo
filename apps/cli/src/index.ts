@@ -1,10 +1,13 @@
 import {
   createN8nClient,
+  createOpenboardBridge,
+  createOpenboardClient,
   createProjectWork,
   createSessionKey,
   createSqliteStore,
   createWorker,
   dataDir,
+  findOpenboard,
   readEnv,
   runClaude,
   type SessionKey,
@@ -20,6 +23,7 @@ import { Writable } from 'node:stream'
 import { parseArgs } from 'node:util'
 import { z } from 'zod'
 import { createApp, type Reply } from './app.js'
+import { createBoardControl, type BoardControl } from './board.js'
 import { createCloud } from './cloud.js'
 import { queueClient } from './queue-client.js'
 import { createSimulatedClock, isLocalUrl, parseSimulatedStart } from './time.js'
@@ -111,10 +115,21 @@ async function main() {
         }),
     })
   }
+  // El tablero: solo en la Mac y con los datos de verdad; otra lista no debe mezclarse con él.
+  let board: BoardControl | undefined
+  if (device === 'mac' && !simulation && !datos) {
+    const program = findOpenboard({ platform: process.platform, home: homedir(), configured: env.openboard })
+    const bridge = program
+      ? createOpenboardBridge({
+          api: createOpenboardClient({ program }), store, clock, device, now: () => new Date(), newId: randomUUID,
+        })
+      : null
+    board = createBoardControl(bridge && bridge.pass)
+  }
   const app = createApp({
     store, local: store.local, clock, cloud, queue, google, outbox: store.outbox, sha256, device, newId: randomUUID,
     now: simulation?.now ?? (() => new Date()), baseDir: process.env.INIT_CWD, simulation,
-    history: store.history, dataFolder: folder, work, sessionKey,
+    history: store.history, dataFolder: folder, work, sessionKey, board,
   })
 
   const terminal = process.stdin.isTTY === true

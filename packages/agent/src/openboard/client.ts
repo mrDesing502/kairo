@@ -146,6 +146,9 @@ function json(text: string): unknown {
   }
 }
 
+const changeLines = (text: string): s.Change[] =>
+  text.split('\n').filter((line) => line.trim()).map((line) => output(s.changeSchema, json(line)))
+
 /** Traduce el fallo sin copiar `stderr`: solo se sacan la herramienta y el id de la tarjeta. */
 function failure({ end, code, stderr }: Ran): OpenboardError | null {
   if (end === 'no_inicio') {
@@ -255,14 +258,35 @@ export function createOpenboardClient({
       return output(z.array(cardSchema), await batch(calls))
     },
 
-    async createLinked(card: s.NewCard) {
+    /** `replaces`: la tarjeta cuyo enlace quedó colgando; se suelta en el mismo lote. */
+    async createLinked(card: s.NewCard, replaces?: string) {
       const { outsideId, agreed, ...fields } = input(s.newCardSchema, card, 'card')
-      return first(
-        cardSchema,
+      const dropped =
+        replaces === undefined ? [] : [call('disconnect_task', { id: cardId(replaces), connector: CONNECTOR })]
+      const made = `$${dropped.length + 1}.id`
+      const answers = await batch([
+        ...dropped,
         call('create_task', textArgs(fields)),
-        call('connect_task', { id: '$1.id', connector: CONNECTOR, outside_id: outsideId }),
-        agreedCall('$1.id', agreed),
-      )
+        call('connect_task', { id: made, connector: CONNECTOR, outside_id: outsideId }),
+        agreedCall(made, agreed),
+      ])
+      return output(cardSchema, answers[dropped.length])
+    },
+
+    /** Varios cambios a una tarjeta y lo acordado, todo en un lote. */
+    async write(
+      id: string,
+      { restore = false, patch, archive = false }: s.CardChange,
+      agreed: s.Agreed,
+    ): Promise<void> {
+      const card = cardId(id)
+      const fields = patch && textArgs(input(s.patchSchema, patch, 'patch'))
+      await batch([
+        ...(restore ? [call('restore_task', { id: card })] : []),
+        ...(fields ? [call('update_task', { id: card, ...fields })] : []),
+        ...(archive ? [call('archive_task', { id: card })] : []),
+        agreedCall(card, agreedOf(agreed)),
+      ])
     },
 
     async update(id: string, patch: s.CardPatch, agreed?: s.Agreed) {
@@ -299,8 +323,12 @@ export function createOpenboardClient({
     /** Sin `since` parte de la posición guardada. Lo escrito por Kairo no aparece. */
     async changes(since?: number): Promise<s.Change[]> {
       const from = since === undefined ? [] : ['--since', String(input(s.positionSchema, since, 'since'))]
-      const text = await exec(['changes', '--connector', CONNECTOR, ...from])
-      return text.split('\n').filter((line) => line.trim()).map((line) => output(s.changeSchema, json(line)))
+      return changeLines(await exec(['changes', '--connector', CONNECTOR, ...from]))
+    },
+
+    /** El historial completo, también lo escrito por Kairo. */
+    async history(): Promise<s.Change[]> {
+      return changeLines(await exec(['changes', '--since', '0']))
     },
 
     async position(): Promise<number> {

@@ -27,6 +27,7 @@ import { createFocusCommands } from './focus.js'
 import { createOrderCommands, type OrderQuestion, type OrderReply } from './orders.js'
 import { createRoutineCommands, type RoutineQuestion, type RoutineReply } from './routine.js'
 import { renderOutput } from './show.js'
+import type { BoardControl } from './board.js'
 import type { WorkControl } from './work.js'
 
 export type Cloud = {
@@ -59,6 +60,8 @@ export type AppDeps = {
   dataFolder?: string
   /** El ejecutor de este equipo; sin él, no toma órdenes. */
   work?: WorkControl
+  /** El tablero de OpenBoard; solo en la Mac. */
+  board?: BoardControl
   /** La del ejecutor de este equipo: solo se muestra en pantalla. */
   sessionKey?: Pick<SessionKey, 'phrase'>
   /** Solo con la hora simulada (`--ahora`): adelanta el reloj. */
@@ -125,7 +128,7 @@ const printable = (text: string) => text.replace(/[^\P{Cc}\n]/gu, ' ')
 
 export function createApp(deps: AppDeps) {
   const { store, local, clock, cloud, queue, google = null, outbox, sha256, device, now, newId, baseDir = '', simulation } = deps
-  const { history, dataFolder, work, sessionKey } = deps
+  const { history, dataFolder, work, sessionKey, board } = deps
   let question: Question | null = null
   let signedIn = false
   let background: Promise<unknown> = Promise.resolve()
@@ -150,6 +153,9 @@ export function createApp(deps: AppDeps) {
       if ((await store.pending(1)).length > 0 || (await outbox.pending()).length > 0) await cloud.syncNow()
     })().catch(() => {})
   }
+
+  /** Con sesión, la pasada del tablero trae antes lo de otros equipos y envía después lo que cambie. */
+  const boardCloud = () => (cloud && signedIn ? { before: () => cloud.syncNow(), after: syncLater } : undefined)
 
   const commandKey = createCommandKeyCommands({ local, device })
   const orders = createOrderCommands({
@@ -197,9 +203,10 @@ export function createApp(deps: AppDeps) {
   /** Lo que pasa cada 30 segundos: el enfoque real y los recordatorios. */
   async function beat(): Promise<string[]> {
     await focus.track()
+    board?.tick(boardCloud())
     // Con la contraseña a medio escribir no se muestra nada: queda para el tic siguiente.
     if (question && SECRET.includes(question.kind)) return []
-    return [...(work?.notices() ?? []), ...(await routine.reminders())]
+    return [...(work?.notices() ?? []), ...(board?.notices() ?? []), ...(await routine.reminders())]
   }
 
   async function workCommand(argument: string): Promise<string> {
@@ -317,6 +324,7 @@ export function createApp(deps: AppDeps) {
       `Equipo: ${device}`,
       `Sincronización: ${session}`,
       `Pendientes de enviar: ${pending}`,
+      ...(board ? [board.status()] : []),
       ...(unsent > 0 ? [`Órdenes por enviar: ${unsent}`] : []),
       ...(aside > 0 ? [`Apartados: ${aside} (no se pudieron leer o enviar)`] : []),
     ].join('\n')
@@ -540,6 +548,7 @@ export function createApp(deps: AppDeps) {
     async close(): Promise<void> {
       // Antes de cerrar la sesión y el almacén.
       await work?.stop()
+      await board?.stop()
       await exclusive(() => focus.finish())
       await background
     },

@@ -26,6 +26,12 @@ Propuestas aprobadas con el plan:
 - OpenBoard no guarda hora: una tarea creada allí no avisa hasta ponerle hora en Kairo.
 - El puente y los avisos de la Mac funcionan mientras Kairo esté abierto en la terminal.
 
+Del puente (tarea 2):
+
+- Un borrado seguido, en menos de 10 s, del alta de un proyecto es una restauración y no cuenta.
+- El proyecto solo va del tablero a Kairo; moverlo en Kairo no mueve la tarjeta.
+- Una tarjeta desconectada se vuelve a ligar si conserva el título; si además cambió, Kairo crea otra y la desconectada entra como tarea nueva.
+
 ## Cómo se traducen los datos
 
 | Kairo | OpenBoard |
@@ -55,6 +61,9 @@ Con el comando de Windows y un tablero temporal, el 2026-12-30:
 - `getTasks` falla entero si falta una tarjeta: pedir solo ids recién leídos.
 - Una tarjeta archivada conserva su enlace y se puede editar.
 - Los títulos pueden tener saltos de línea; las notas se guardan tal cual, con sus `\r\n`.
+- El historial completo (`changes --since 0`, sin `--connector`) trae lo escrito por Kairo. Al ligar queda una entidad `outside` con `outside_id`, `task_id` (id interno) y su proyecto; así se traduce el id interno al de Kairo. Editar es `op: set` de un campo; archivar y restaurar son `op: archive` y `op: restore`; borrar, `op: delete`. Las altas y bajas no traen `old`.
+- `import --replace` registra `create` de lo que trae la copia, con los mismos ids internos, y conserva enlaces y lo acordado. Lo que la copia **no** trae sí queda como `delete`, justo antes de los `create` de sus proyectos.
+- Borrar un proyecto (simulado con `apply`) registra solo `delete` del proyecto. Deja de salir en `projects`, pero sus enlaces siguen y `get_task` todavía puede devolver las tarjetas: se reconocen por la clave que ya no está. `disconnect_task` en un lote suelta el enlace.
 - Si una escritura termina en `sin_respuesta`, no se sabe si se guardó. Repetir `createLinked` es seguro: responde `ya_enlazada`.
 
 ## Tareas
@@ -67,12 +76,12 @@ Con el comando de Windows y un tablero temporal, el 2026-12-30:
 
 ### Tarea 2: Puente de ida y vuelta — `feature/puente-openboard`
 
-- [ ] `map.ts`: la tabla de arriba. Un título de más de 200 caracteres se recorta en Kairo sin tocar el original.
-- [ ] `openboardId` opcional en las tareas, sin migración.
-- [ ] `bridge.ts`: compara ambos lados con lo último acordado y copia solo lo que cambió, con `editTask`, `completeTask` y `reopenTask`. La posición se guarda después de guardar en Kairo.
-- [ ] Reconocer un borrado sin confundirlo con un tablero vacío o restaurado.
-- [ ] Ejecutarlo en el ciclo de la terminal, solo en la Mac. Si OpenBoard falla, avisa una vez y Kairo sigue.
-- [ ] Pruebas con el binario real: crear, editar, completar, reabrir, archivar y borrar en cada lado; cambios en ambos; corte en cada paso y reinicio. Queda una sola tarea igual en ambos y una segunda pasada no cambia nada.
+- [x] `map.ts`: la tabla de arriba. Un título de más de 200 caracteres se recorta en Kairo sin tocar el original.
+- [x] `openboardId` opcional en las tareas, sin migración.
+- [x] `bridge.ts`: compara ambos lados con lo último acordado y copia solo lo que cambió, con `editTask`, `completeTask` y `reopenTask`. La posición se guarda después de guardar en Kairo.
+- [x] Reconocer un borrado sin confundirlo con un tablero vacío o restaurado.
+- [x] Ejecutarlo en el ciclo de la terminal, solo en la Mac. Si OpenBoard falla, avisa una vez y Kairo sigue.
+- [x] Pruebas con el binario real: crear, editar, completar, reabrir, archivar y borrar en cada lado; cambios en ambos; corte en cada paso y reinicio. Queda una sola tarea igual en ambos y una segunda pasada no cambia nada.
 
 ### Tarea 3: Ajustes para la Mac — `feature/ajustes-mac`
 
