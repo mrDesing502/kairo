@@ -27,11 +27,14 @@ describe('createOrder', () => {
     expect(device('correo', 'telefono')).toBeNull()
   })
 
-  it('lo que necesita el vault va siempre a la PC', () => {
-    for (const from of ['pc', 'mac', 'telefono', undefined] as const) {
-      for (const type of ['trabajo', 'documento'] as const) {
-        expect(createOrder({ type, request: 'x', needs: ['claude', 'vault'] }, { ...ids, from }).device).toBe('pc')
-      }
+  it('lo que necesita el vault se hace donde se pide, sea cual sea el tipo; desde el teléfono, en la Mac', () => {
+    for (const type of ['trabajo', 'documento'] as const) {
+      const device = (from?: 'pc' | 'mac' | 'telefono') =>
+        createOrder({ type, request: 'x', needs: ['claude', 'vault'] }, { ...ids, from }).device
+      expect(device('pc')).toBe('pc')
+      expect(device('mac')).toBe('mac')
+      expect(device('telefono')).toBe('mac')
+      expect(device()).toBeNull()
     }
   })
 

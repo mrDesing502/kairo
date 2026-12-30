@@ -29,8 +29,8 @@ export function capabilitiesFor(input: Available): Capability[] {
   const has: Record<Capability, boolean> = {
     claude: input.claude,
     n8n: input.n8n,
-    // El vault vive solo en la PC.
-    vault: input.device === 'pc' && input.vault !== null,
+    // Se sincroniza entre la PC y la Mac; en el teléfono no hay.
+    vault: input.device !== 'telefono' && input.vault !== null,
   }
   return CAPABILITIES.filter((each) => has[each])
 }

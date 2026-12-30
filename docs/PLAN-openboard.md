@@ -85,8 +85,9 @@ Con el comando de Windows y un tablero temporal, el 2026-12-30:
 
 ### Tarea 3: Ajustes para la Mac — `feature/ajustes-mac`
 
-- [ ] Permitir el vault en la Mac (`capabilitiesFor` y `/vault`).
-- [ ] Comandos de Mac en `infra/n8n/README.md`.
+- [x] Permitir el vault en la Mac (`capabilitiesFor` y `/vault`).
+- [x] Una orden que usa el vault se hace donde se pide; desde el teléfono, en la Mac. Antes iba siempre a la PC.
+- [x] Comandos de Mac en `infra/n8n/README.md`. Falta ejecutarlos en la Mac.
 
 ### Tarea 4: Avisos en la Mac — `feature/avisos-mac`
 

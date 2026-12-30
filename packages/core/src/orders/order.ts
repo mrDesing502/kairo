@@ -94,10 +94,9 @@ const NEEDS: Record<OrderType, Capability[]> = {
   evento: ['claude', 'n8n'],
 }
 
-/** El vault solo existe en la PC. El trabajo se hace donde se pide, y lo pedido desde el teléfono, en la Mac. */
+/** El trabajo y lo que usa el vault se hacen donde se piden, y lo pedido desde el teléfono, en la Mac. */
 function deviceFor(type: OrderType, needs: Capability[], from: Device | undefined): Device | null {
-  if (needs.includes('vault')) return 'pc'
-  if (type !== 'trabajo' || from === undefined) return null
+  if (from === undefined || (type !== 'trabajo' && !needs.includes('vault'))) return null
   return from === 'telefono' ? 'mac' : from
 }
 
