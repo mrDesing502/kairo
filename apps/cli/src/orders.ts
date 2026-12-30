@@ -16,8 +16,8 @@ import {
   type WorkRequest,
 } from '@kairo/core'
 import {
-  APPLY_ACTION, COMMAND_ACTION, commandProof, COMMIT_ACTION, deriveCommandKey, MIN_COMMAND_KEY, PUSH_ACTION, rememberYes,
-  type LocalState,
+  APPLY_ACTION, COMMAND_ACTION, commandProof, COMMIT_ACTION, deriveCommandKey, deriveSessionKey, forgetYes,
+  MIN_COMMAND_KEY, PUSH_ACTION, rememberYes, sessionPhraseProblem, sessionProof, type LocalState,
 } from '@kairo/agent'
 import { oneLine, quoted, render, renderChanges, renderCommand, renderCommandSummary, renderCommit, renderPush, renderTotals, visible, wrap } from './show.js'
 
@@ -26,10 +26,10 @@ import { oneLine, quoted, render, renderChanges, renderCommand, renderCommandSum
 export type OrderQuestion =
   | { kind: 'aprobar'; approvalId: string; hash: string }
   | { kind: 'reintentar'; orderId: string }
-  | CommandKeyNeeded
+  | KeyNeeded
 
-/** Un comando que corre en otro equipo: falta la clave para aprobarlo. */
-export type CommandKeyNeeded = { kind: 'clave-comando'; approvalId: string; hash: string }
+/** Un comando o un cambio que corre en otro equipo: falta su clave para aprobarlo. */
+export type KeyNeeded = { kind: 'clave-comando' | 'clave-sesion'; approvalId: string; hash: string }
 
 /** `hidden`: la siguiente línea no debe verse al escribirla. */
 export type OrderReply = { text: string; ask?: OrderQuestion; hidden?: boolean }
@@ -64,6 +64,46 @@ const COMMAND_ERRORS: Partial<Record<Invalid, string>> = {
 const VIEWS = new Map([[APPLY_ACTION, renderChanges], [COMMIT_ACTION, renderCommit], [PUSH_ACTION, renderPush], [COMMAND_ACTION, renderCommand]])
 /** Las que llevan diff: junto a la pregunta se repiten sus totales. */
 const WITH_DIFF: string[] = [APPLY_ACTION, COMMIT_ACTION]
+
+/**
+ * Las que el ejecutor solo hace con un «sí» dado en su equipo o con una prueba de su clave. `check` dice por qué lo
+ * escrito no puede ser la clave, sin gastar nada; `prove` hace la prueba. Lo escrito no sale de aquí.
+ */
+const KEYED = new Map([
+  [
+    COMMAND_ACTION,
+    {
+      kind: 'clave-comando' as const,
+      warning: (device: string) => [`Este comando corre en ${device}: tras el «sí» te pediré la clave de comandos.`],
+      prompt: 'Clave de comandos (vacía para no aprobar):',
+      check: (typed: string) =>
+        [...typed.normalize('NFC')].length < MIN_COMMAND_KEY ? `La clave tiene al menos ${MIN_COMMAND_KEY} caracteres.` : null,
+      prove: async (typed: string, approval: Parameters<typeof commandProof>[1]) =>
+        commandProof(await deriveCommandKey(typed), approval),
+      sent: 'Si la clave no es la de ese equipo, no se ejecutará.',
+    },
+  ],
+  [
+    APPLY_ACTION,
+    {
+      kind: 'clave-sesion' as const,
+      // En dos líneas para que el ajuste no parta las palabras.
+      warning: (device: string) => [`Este cambio se aplica en ${device}.`, 'Tras el «sí» te pediré la clave de sesión de ese equipo.'],
+      prompt: 'Clave de sesión del equipo que hizo el cambio (vacía para no aprobar):',
+      check: (typed: string) => {
+        const problem = sessionPhraseProblem(typed)
+        if (problem === 'cantidad') return 'La clave de sesión son 5 palabras, como las muestra ese equipo.'
+        return problem && 'Alguna palabra no es de la clave de sesión: mírala en la pantalla de ese equipo.'
+      },
+      prove: async (typed: string, approval: Parameters<typeof sessionProof>[1]) => {
+        const key = await deriveSessionKey(typed)
+        if (!key) throw new Error('No son 5 palabras')
+        return sessionProof(key, approval)
+      },
+      sent: 'Si la clave no es la de la sesión abierta en ese equipo, no se aplicará.',
+    },
+  ],
+])
 const MIN_REF = 4
 const FINISHED = ['hecha', 'fallida', 'cancelada']
 
@@ -250,7 +290,7 @@ export function createOrderCommands({ device, local, outbox, sha256, now, newId,
           }
         }
         const order = await orderOf(queue, approval)
-        const elsewhere = approval.action === COMMAND_ACTION && order?.device !== device
+        const keyed = order?.device === device ? undefined : KEYED.get(approval.action)
         const text = [
           `Aprobación ${short(approval.id)} · orden ${short(approval.orderId)}`,
           ...(order ? wrap(`Pedido: ${oneLine(order.request, 200)}`) : []),
@@ -262,9 +302,7 @@ export function createOrderCommands({ device, local, outbox, sha256, now, newId,
           ...(WITH_DIFF.includes(approval.action) ? renderTotals(approval.preview, '') : []),
           ...(approval.action === COMMAND_ACTION ? renderCommandSummary(approval.preview, '') : []),
           ...(order?.effectStarted ? ['Ojo: esta orden ya tuvo efectos: revisa que no se repitan.'] : []),
-          ...(elsewhere
-            ? wrap(`Este comando corre en ${order?.device ?? 'otro equipo'}: tras el «sí» te pediré la clave de comandos.`)
-            : []),
+          ...(keyed ? keyed.warning(order?.device ?? 'otro equipo').flatMap((line) => wrap(line)) : []),
           '¿Aprobar? Escribe «sí»; cualquier otra respuesta la deja pendiente.',
         ].join('\n')
         return { text, ask: { kind: 'aprobar', approvalId: approval.id, hash: approval.payloadHash } }
@@ -274,6 +312,8 @@ export function createOrderCommands({ device, local, outbox, sha256, now, newId,
       online(async (queue) => {
         const approval = await pendingApproval(queue, ref, '/rechazar')
         if (typeof approval === 'string') return { text: approval }
+        // Antes que la nube: aunque no llegue, aquí ya no vale un «sí» anterior.
+        await forgetYes(local, approval.id)
         await queue.resolveApproval(approval.id, false)
         return { text: `Rechazada: la orden ${short(approval.orderId)} queda cancelada.` }
       }),
@@ -296,42 +336,52 @@ export function createOrderCommands({ device, local, outbox, sha256, now, newId,
         return { text: `Confirmada, vuelve a la cola: ${describeOrder(order)}` }
       }),
 
-    /** La clave de comandos, tal como se escribió. No se guarda ni sale de aquí: solo su prueba. */
-    async answerKey({ approvalId, hash }: CommandKeyNeeded, phrase: string): Promise<OrderReply> {
-      if ([...phrase.normalize('NFC')].length < MIN_COMMAND_KEY) {
-        const why = phrase ? ` La clave tiene al menos ${MIN_COMMAND_KEY} caracteres.` : ''
-        return { text: `No aprobé nada; sigue pendiente.${why}` }
-      }
+    /** La clave, tal como se escribió. No se guarda ni sale de aquí: solo su prueba. */
+    async answerKey({ kind, approvalId, hash }: KeyNeeded, typed: string): Promise<OrderReply> {
+      const keyed = [...KEYED.values()].find((each) => each.kind === kind)
+      const problem = keyed?.check(typed)
+      if (!keyed || problem) return { text: `No aprobé nada; sigue pendiente.${typed && problem ? ` ${problem}` : ''}` }
       return online(async (queue) => {
         const current = await shown(queue, approvalId, hash)
         if (typeof current === 'string') return { text: current }
-        const key = await deriveCommandKey(phrase)
-        await queue.resolveApproval(approvalId, true, commandProof(key, { approvalId, orderId: current.orderId, hash }))
-        return { text: 'Aprobada: la orden vuelve a la cola. Si la clave no es la de ese equipo, no se ejecutará.' }
+        const proof = await keyed.prove(typed, { approvalId, orderId: current.orderId, hash })
+        await queue.resolveApproval(approvalId, true, proof)
+        return { text: `Aprobada: la orden vuelve a la cola. ${keyed.sent}` }
       })
     },
 
     /** La respuesta a una pregunta: solo «sí» hace algo. */
-    async answer(question: Exclude<OrderQuestion, CommandKeyNeeded>, line: string): Promise<OrderReply> {
+    async answer(question: Exclude<OrderQuestion, KeyNeeded>, line: string): Promise<OrderReply> {
       const yes = line.normalize('NFC').toLowerCase() === 'sí'
       if (question.kind === 'aprobar') {
-        if (!yes) return { text: 'No aprobé nada; sigue pendiente.' }
+        if (!yes) {
+          await forgetYes(local, question.approvalId)
+          return { text: 'No aprobé nada; sigue pendiente.' }
+        }
         return online(async (queue) => {
           const current = await shown(queue, question.approvalId, question.hash)
           if (typeof current === 'string') return { text: current }
-          if (current.action === COMMAND_ACTION) {
+          const keyed = KEYED.get(current.action)
+          let noted = false
+          if (keyed) {
             const { approvalId, hash } = question
             if ((await orderOf(queue, current))?.device !== device) {
-              return {
-                text: 'Clave de comandos (vacía para no aprobar):',
-                ask: { kind: 'clave-comando', approvalId, hash },
-                hidden: true,
-              }
+              return { text: keyed.prompt, ask: { kind: keyed.kind, approvalId, hash }, hidden: true }
             }
             // Antes que la nube: el ejecutor solo cree en el «sí» anotado aquí.
             await rememberYes(local, { approvalId, orderId: current.orderId, hash })
+            noted = true
           }
-          await queue.resolveApproval(question.approvalId, true)
+          try {
+            await queue.resolveApproval(question.approvalId, true)
+          } catch (error) {
+            if (!noted) throw error
+            // No se borra solo: si lo que se perdió fue la respuesta, la aprobación pudo llegar.
+            const undo = `/rechazar ${short(question.approvalId)}`
+            return {
+              text: `${explain(error)}\nTu «sí» quedó anotado en este equipo. Para retirarlo, usa ${undo} o contesta «no» a /aprobar.`,
+            }
+          }
           return { text: 'Aprobada: la orden vuelve a la cola.' }
         })
       }

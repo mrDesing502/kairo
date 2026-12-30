@@ -11,7 +11,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath, URL } from 'node:url'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { queueClient } from '../../apps/cli/dist/queue-client.js'
-import { createProjectWork, createSqliteStore, createWorker } from '../../packages/agent/dist/index.js'
+import { createProjectWork, createSessionKey, createSqliteStore, createWorker } from '../../packages/agent/dist/index.js'
 import { createSupabaseQueue } from '../../packages/core/dist/index.js'
 
 const CLI = fileURLToPath(new URL('../../apps/cli/dist/index.js', import.meta.url))
@@ -68,7 +68,7 @@ async function greet({ tools }) {
 const atLimit = async () => ({ ok: false, reason: 'limite', detail: 'Límite.' })
 
 /** El ejecutor real hasta que anote `mark`; solo Claude es falso. */
-async function work(mark, run = greet) {
+async function work(mark, run = greet, sessionKey = undefined) {
   const client = createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } })
   const { error } = await client.auth.signInWithPassword({ email, password })
   if (error) throw new Error(`No pude entrar: ${error.message}`)
@@ -83,6 +83,7 @@ async function work(mark, run = greet) {
     gitEnv,
     tempDir: base,
     run,
+    sessionKey,
     // Solo la prueba: la CLI nunca admite un remoto local.
     allowLocalRemote: true,
   })
@@ -275,5 +276,49 @@ describe('comandos: quién puede decir «sí»', () => {
     const client = await signedClient()
     const rows = await Promise.all(['approvals', 'orders'].map((table) => client.from(table).select('*')))
     expect(JSON.stringify(rows)).not.toContain(PHRASE)
+  })
+})
+
+describe('cambios de Claude: quién puede decir «sí»', () => {
+  const greeting = () => readFileSync(join(project, 'saludo.txt'), 'utf8')
+  const other = { device: 'mac', folder: join(base, 'datos-mac') }
+
+  /** Pide el cambio desde la PC y espera a que quede por aprobar. */
+  async function propose(sessionKey) {
+    git('checkout', '-q', '--', 'saludo.txt')
+    writeFileSync(join(project, 'saludo.txt'), 'hola\r\n')
+    git('commit', '-q', '--allow-empty', '-am', 'vuelve el saludo')
+    await cli([...signIn, '/pedir @juguete cambia el saludo', '/sync'])
+    await work('aprobacion-pedida en espera', greet, sessionKey)
+  }
+
+  it('un «sí» falsificado con la sesión no aplica el cambio ni gasta la aprobación', async () => {
+    const sessionKey = createSessionKey()
+    await propose(sessionKey)
+    const client = createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } })
+    await client.auth.signInWithPassword({ email, password })
+    const { data: pending } = await client.from('approvals').select('id').eq('status', 'pendiente').eq('action', 'aplicar-cambios')
+    const [{ id }] = pending
+    const { error } = await client.rpc('resolve_approval', { p_id: id, p_approve: true })
+    expect(error).toBeNull()
+    await work('orden-terminada fallida', neverClaude, sessionKey)
+    expect(greeting()).toBe('hola\r\n')
+    const { data: after } = await client.from('approvals').select('status').eq('id', id)
+    expect(after).toEqual([{ status: 'aprobada' }])
+  })
+
+  it('con la clave de sesión se aprueba desde otro equipo', async () => {
+    const sessionKey = createSessionKey()
+    await propose(sessionKey)
+    const approved = await cli([...signIn, '/aprobar', 'sí', sessionKey.phrase], other)
+    expect(approved).toContain('pediré la clave de sesión')
+    expect(approved).toContain('Aprobada')
+    expect(approved).not.toContain(sessionKey.phrase)
+    await work('orden-terminada hecha', neverClaude, sessionKey)
+    expect(greeting()).toBe('buenas\r\n')
+    const client = createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } })
+    await client.auth.signInWithPassword({ email, password })
+    const rows = await Promise.all(['approvals', 'orders'].map((table) => client.from(table).select('*')))
+    expect(JSON.stringify(rows)).not.toContain(sessionKey.phrase)
   })
 })

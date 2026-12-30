@@ -1,4 +1,4 @@
-import { readOutput, type GoogleDeps, type History, type LocalState } from '@kairo/agent'
+import { readOutput, type GoogleDeps, type History, type LocalState, type SessionKey } from '@kairo/agent'
 import {
   completeTask,
   createTask,
@@ -59,6 +59,8 @@ export type AppDeps = {
   dataFolder?: string
   /** El ejecutor de este equipo; sin él, no toma órdenes. */
   work?: WorkControl
+  /** La del ejecutor de este equipo: solo se muestra en pantalla. */
+  sessionKey?: Pick<SessionKey, 'phrase'>
   /** Solo con la hora simulada (`--ahora`): adelanta el reloj. */
   simulation?: { advance(ms: number): void }
 }
@@ -97,6 +99,7 @@ Rutina: /iniciar-dia · /prioridades · /cierre
   /ejecutar @proyecto <comando>
     Lo lanza Kairo, sin consola, tras /aprobar en el equipo que lo ejecuta
   /clave-comandos [quitar]: la clave para aprobar desde otro equipo los comandos de este
+  /clave-sesion: la clave para aprobar desde otro equipo los cambios de Claude en este
   /salida <id>: la salida de un comando ejecutado en este equipo
   /trabajo [pausar | seguir]
   /ordenes · /aprobar · /rechazar · /cancelar <id> · /confirmar <id>
@@ -122,7 +125,7 @@ const printable = (text: string) => text.replace(/[^\P{Cc}\n]/gu, ' ')
 
 export function createApp(deps: AppDeps) {
   const { store, local, clock, cloud, queue, google = null, outbox, sha256, device, now, newId, baseDir = '', simulation } = deps
-  const { history, dataFolder, work } = deps
+  const { history, dataFolder, work, sessionKey } = deps
   let question: Question | null = null
   let signedIn = false
   let background: Promise<unknown> = Promise.resolve()
@@ -189,7 +192,7 @@ export function createApp(deps: AppDeps) {
   const access = createAccessCommands({ store, local, history, dataFolder, clock, device, now, baseDir, syncLater })
 
   /** Preguntas cuya respuesta es un secreto. */
-  const SECRET: Question['kind'][] = ['clave', 'clave-nueva', 'clave-repetida', 'clave-comando']
+  const SECRET: Question['kind'][] = ['clave', 'clave-nueva', 'clave-repetida', 'clave-comando', 'clave-sesion']
 
   /** Lo que pasa cada 30 segundos: el enfoque real y los recordatorios. */
   async function beat(): Promise<string[]> {
@@ -206,6 +209,16 @@ export function createApp(deps: AppDeps) {
     else if (verb === 'seguir') work.resume()
     else if (verb !== '') return 'Usa /trabajo, /trabajo pausar o /trabajo seguir.'
     return work.status()
+  }
+
+  const showSessionKey = (phrase: string) =>
+    `Clave de sesión de este equipo: ${phrase}\nCon ella apruebas desde otro equipo los cambios de Claude en este. Solo se muestra aquí y deja de valer al salir de Kairo.`
+
+  function sessionKeyCommand(): string {
+    if (device === 'telefono') return 'El teléfono no aplica cambios: la clave de sesión se ve en la PC o la Mac que los hace.'
+    if (!sessionKey) return 'Este equipo no ejecuta órdenes ahora (sin nube, --sin-trabajo o --ahora): no tiene clave de sesión.'
+    if (!signedIn) return 'La clave de sesión se muestra al entrar, cuando arranca el ejecutor: usa /entrar.'
+    return showSessionKey(sessionKey.phrase)
   }
 
   /** Solo archivos de este equipo: funciona sin internet. */
@@ -385,6 +398,8 @@ export function createApp(deps: AppDeps) {
         return ordersReply(await orders.execute(line.slice(name.length).trim()))
       case '/clave-comandos':
         return commandKeyReply(await commandKey.run(argument))
+      case '/clave-sesion':
+        return { text: sessionKeyCommand() }
       case '/salida':
         return { text: savedOutput(argument) }
       case '/ordenes':
@@ -440,13 +455,16 @@ export function createApp(deps: AppDeps) {
       }
       const state = await cloud.syncNow()
       work?.start()
-      return { text: `Entraste. ${STATE_TEXT[state]}` }
+      const key = sessionKey ? `\n${showSessionKey(sessionKey.phrase)}` : ''
+      return { text: `Entraste. ${STATE_TEXT[state]}${key}` }
     }
     // Las claves de comandos, igual: tal cual se escribieron.
     if (pending.kind === 'clave-nueva' || pending.kind === 'clave-repetida') {
       return commandKeyReply(await commandKey.answer(pending, raw))
     }
-    if (pending.kind === 'clave-comando') return ordersReply(await orders.answerKey(pending, raw))
+    if (pending.kind === 'clave-comando' || pending.kind === 'clave-sesion') {
+      return ordersReply(await orders.answerKey(pending, raw))
+    }
     if (line.startsWith('/')) return null
     switch (pending.kind) {
       case 'correo':

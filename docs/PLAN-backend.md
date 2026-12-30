@@ -474,7 +474,7 @@ Se resuelve la ruta real antes de decidir y se niega por defecto. Siempre exclui
 
 También para la tarea 12:
 
-- Quien pueda escribir en Supabase con la sesión de la persona puede marcar como `aprobada` una orden que este equipo propuso: `wasProposed` frena contenido inventado, no un «sí» inventado. Para los comandos ya no vale (piden el «sí» del equipo ejecutor o la clave); para el resto de acciones, sí. Así, un cambio pedido a Claude y aprobado desde la nube puede alterar los archivos que después ejecuta un comando aprobado de buena fe (`npm test`). Decidido el 2026-12-29: exigir confirmación también en `aplicar-cambios`, con una palabra clave que Kairo asigna en cada sesión; va en su propia rama.
+- Quien pueda escribir en Supabase con la sesión de la persona puede marcar como `aprobada` una orden que este equipo propuso: `wasProposed` frena contenido inventado, no un «sí» inventado. Para los comandos y para aplicar los cambios de Claude ya no vale (piden el «sí» del equipo ejecutor o su clave; ver «Confirmar cambios»). Para commit y push sigue valiendo, por decisión del usuario.
 - En Windows, un `include.path` o `alternates` hacia una ruta de red podría provocar una autenticación. Sin verificar.
 
 **Parte 11b-2**, en tres partes (decidido con el usuario el 2026-12-29):
@@ -497,10 +497,36 @@ También para la tarea 12:
 - [x] Recorrido `/ejecutar` → `/aprobar` → `/salida` con el Supabase local.
 - [ ] Probado en la Mac.
 
+*Confirmar cambios*
+
+- [x] Al arrancar, la PC o la Mac con ejecutor genera una clave de sesión de cinco palabras y la muestra al entrar; `/clave-sesion` la repite.
+- [x] `aplicar-cambios` exige el «sí» dado en el equipo que aplica, o una prueba de la clave de sesión, antes de gastar la aprobación y de tocar el proyecto.
+- [x] Recorrido con el Supabase local: un «sí» falsificado no aplica; desde otro equipo, con la clave, sí.
+- [ ] Probado en la Mac.
+
 *Carpetas sin git*
 
 - [ ] Claude trabaja en una copia temporal de la carpeta.
 - [ ] **Una** aprobación con el diff completo y respaldo antes de aplicar.
+
+**Confirmar los cambios de Claude** (decidido por el usuario el 2026-12-29):
+
+- En el equipo que hizo el cambio se aprueba con «sí», como antes. Ese «sí» se anota ahí antes de ir a la nube y sigue valiendo si Kairo se reinicia.
+- Desde otro equipo, tras el «sí» se pide la clave de sesión del equipo que hizo el cambio (entrada oculta) y se manda solo la prueba en `approvals.proof`.
+- La clave son 5 palabras de una lista propia de 256 (40 bits, derivadas con scrypt). Se acepta con mayúsculas, tildes, guiones o espacios de más. Si alguna palabra no es de la lista no se manda nada: así una errata no gasta un intento ni se sube la prueba de otra clave escrita por error.
+- Un «no» posterior (respuesta a `/aprobar` distinta de «sí», o `/rechazar`) retira el «sí» anotado, de comandos y de cambios. Cancelar la pregunta escribiendo otra orden no lo retira: no es un «no» y puede ser para revisar si llegó.
+- La clave vive solo en la memoria del proceso: no va a Supabase, ni a disco, ni al historial, ni a Claude.
+- Misma forma de prueba que la de comandos, con sal y dominio propios: una no sirve para la otra. Cubre aprobación, orden y contenido.
+- Tras 5 aprobaciones distintas con prueba mala se bloquea hasta reiniciar Kairo; el «sí» local sigue valiendo.
+- Los comandos siguen con su clave fija; commit y push, sin clave. Sin migraciones.
+
+**Límites conocidos de la confirmación de cambios:**
+
+- Si Kairo se reinicia entre aprobar desde otro equipo y aplicar, la clave ya es otra y la orden falla: hay que volver a pedirla.
+- Con una prueba capturada se puede intentar adivinar la clave sin conexión mientras dure la sesión; después ya no sirve para aplicar nada.
+- Un programa que corra con los permisos de la persona puede anotar un «sí» en el estado local de Kairo.
+- La clave queda visible en la pantalla y en el historial de desplazamiento de la terminal.
+- `/aprobar` y el ejecutor distinguen los equipos por su tipo (PC, Mac, teléfono), no uno a uno.
 
 **Decidido al construir commit y push:**
 
@@ -540,15 +566,15 @@ También para la tarea 12:
 
 - Un comando se aprueba en el equipo que lo ejecuta (lo pedido desde el teléfono, en la Mac). El «sí» queda anotado ahí antes de ir a la nube, y sin él el ejecutor no lanza nada ni gasta la aprobación.
 - Escape: `/clave-comandos` en el equipo ejecutor. Desde otro equipo, tras el «sí» se pide la clave y se manda una prueba (HMAC de esa aprobación, orden y contenido) en `approvals.proof`; la clave no sale del equipo y solo se guarda derivada con scrypt. Mínimo 12 caracteres. Tras 5 pruebas malas se bloquea hasta volver a ponerla allí.
-- El resto de acciones se sigue aprobando desde cualquier equipo.
+- Commit y push se siguen aprobando desde cualquier equipo, sin clave. Los cambios de Claude tienen su propia clave (ver «Confirmar cambios»).
 - La migración `20261229120000_command_proof` tiene que estar aplicada en la nube antes de usar esta versión: el ejecutor lee la columna `proof`.
 
 **Límites conocidos de comandos:**
 
 - Con una prueba capturada se puede intentar adivinar la clave sin conexión (por eso el mínimo y scrypt); el bloqueo solo frena los intentos contra el equipo.
 - Un programa que corra con los permisos de la persona puede leer y escribir el estado local de Kairo: puede anotarse un «sí» o atacar la clave guardada.
-- Si el «sí» local se anota y la nube no responde, sigue valiendo para esa aprobación.
-- Con la sesión de Supabase robada, alguien puede pedir un cambio a Claude, aprobarlo desde la nube y alterar así los archivos que después ejecuta un comando que la persona aprueba de buena fe (`npm test`). Se cierra en una tarea aparte, ya decidida: confirmación también en `aplicar-cambios`, con una palabra clave asignada en cada sesión.
+- Si el «sí» local se anota y la nube no responde, sigue valiendo para esa aprobación hasta que se retire con `/rechazar` o contestando otra cosa que «sí» a `/aprobar` (la CLI lo avisa). No se borra solo, porque pudo perderse solo la respuesta. Otra orden con `/` o `/cancelar` no lo retiran, y `/rechazar` sin conexión no llega a saber qué aprobación es, así que tampoco.
+- Con la sesión de Supabase robada ya no se puede aprobar desde la nube un cambio de Claude que altere lo que después ejecuta un comando: ver «Confirmar cambios».
 
 - Lo aprobado corre con los permisos de la persona: el programa puede hacer cualquier cosa que ella pueda, y lo que el guardián protege no lo frena.
 - Solo se comprueban el programa, los argumentos y los guiones de `package.json`; no el contenido de los archivos que ejecuten.

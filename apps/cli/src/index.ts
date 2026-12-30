@@ -1,11 +1,13 @@
 import {
   createN8nClient,
   createProjectWork,
+  createSessionKey,
   createSqliteStore,
   createWorker,
   dataDir,
   readEnv,
   runClaude,
+  type SessionKey,
 } from '@kairo/agent'
 import { createClock, createSupabaseQueue, DEVICES, type OrderQueue } from '@kairo/core'
 import { createClient } from '@supabase/supabase-js'
@@ -83,9 +85,14 @@ async function main() {
   const google = env.n8n && !simulation ? { n8n: createN8nClient(env.n8n), run: runClaude } : null
   // El ejecutor: solo en una computadora con cola, y nunca con la hora simulada.
   let work: WorkControl | undefined
+  // Una por proceso: la que se muestra es la que comprueba el ejecutor. Solo en memoria.
+  let sessionKey: SessionKey | undefined
   if (queue && !withoutWork && !simulation && device !== 'telefono') {
     const orders = queue
-    const project = createProjectWork({ local: store.local, dataFolder: folder, history: store.history, sha256, run: runClaude })
+    sessionKey = createSessionKey()
+    const project = createProjectWork({
+      local: store.local, dataFolder: folder, history: store.history, sha256, run: runClaude, sessionKey,
+    })
     work = createWorkControl({
       sweep: project.sweep,
       build: (note) =>
@@ -107,7 +114,7 @@ async function main() {
   const app = createApp({
     store, local: store.local, clock, cloud, queue, google, outbox: store.outbox, sha256, device, newId: randomUUID,
     now: simulation?.now ?? (() => new Date()), baseDir: process.env.INIT_CWD, simulation,
-    history: store.history, dataFolder: folder, work,
+    history: store.history, dataFolder: folder, work, sessionKey,
   })
 
   const terminal = process.stdin.isTTY === true

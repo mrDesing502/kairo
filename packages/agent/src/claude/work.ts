@@ -1,13 +1,14 @@
 import { realpathSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename } from 'node:path'
-import { parseWorkRequest, type WorkRequest } from '@kairo/core'
+import { parseWorkRequest, payloadHash, type WorkRequest } from '@kairo/core'
 import { createAccess } from '../policy/access.js'
 import type { PathOptions } from '../policy/path-guard.js'
 import { APPLY_ACTION, applyPatch, changesSchema, collectChanges, patchFiles, previewTooBig } from '../project/changes.js'
 import {
   COMMAND_ACTION, COMMAND_TIMEOUT_MS, proposeCommand, runCommand, type CommandContext,
 } from '../project/command.js'
+import { saidYes } from '../project/command-approval.js'
 import { COMMIT_ACTION, proposeCommit, runCommit } from '../project/commit.js'
 import { copiesFolder, makeCopy, sweepCopies } from '../project/copy.js'
 import { createGit } from '../project/git.js'
@@ -16,6 +17,7 @@ import { rememberProposal } from '../project/proposals.js'
 import { proposePush, PUSH_ACTION, runPush, type PushOptions } from '../project/push.js'
 import { Refused, refuse } from '../project/refused.js'
 import { clip, done, fold, plural, requireOwnGitData, requireProposed, type RepoContext } from '../project/repo.js'
+import type { SessionKey } from '../project/session-key.js'
 import type { History } from '../store/history.js'
 import type { LocalState } from '../store/sqlite-store.js'
 import type { Job, Outcome } from '../worker/worker.js'
@@ -39,6 +41,8 @@ export type ProjectWorkDeps = {
   maxTurns?: number
   /** Lo que puede durar un comando. */
   commandTimeoutMs?: number
+  /** Para aplicar cambios aprobados desde otro equipo; sin ella solo vale el «sí» dado en este. */
+  sessionKey?: Pick<SessionKey, 'requireProof'>
 } & PushOptions
 
 const MAX_TURNS = 60
@@ -143,14 +147,26 @@ export function createProjectWork(deps: ProjectWorkDeps) {
     return { kind: 'espera_aprobacion' }
   }
 
+  /** Que la persona dijo «sí»: en este equipo, o desde otro con la clave de sesión de este. */
+  async function requireChangeYes(job: Job, approval: Job['approvals'][number], content: unknown) {
+    const hash = payloadHash(APPLY_ACTION, content, sha256)
+    const signed = { approvalId: approval.id, orderId: job.order.id, hash }
+    if (await saidYes(local, signed)) return
+    if (!approval.proof || !deps.sessionKey) {
+      refuse('Ese cambio no se aprobó en este equipo: apruébalo aquí, o desde otro con la clave de sesión de este. No toqué nada.')
+    }
+    await deps.sessionKey.requireProof(signed, approval.proof)
+  }
+
   /** Comprueba que lo firmado sigue valiendo en este equipo, ahora. */
-  async function verify(context: RepoContext, job: Job, content: unknown) {
+  async function verify(context: RepoContext, job: Job, approval: Job['approvals'][number], content: unknown) {
     const { git } = context
     const { order, signal } = job
     const parsed = changesSchema.safeParse(content)
     if (!parsed.success) refuse('La aprobación no tiene la forma esperada: no se aplica nada.')
     const preview = parsed.data
     await requireProposed(context, job, APPLY_ACTION, content)
+    await requireChangeYes(job, approval, content)
     const project = await findProject(access, order.project)
     if (fold(project) !== fold(preview.carpeta)) refuse('La carpeta del proyecto ya no es la que aprobaste. No toqué nada.')
     await headCommit(git, project, signal)
@@ -168,7 +184,7 @@ export function createProjectWork(deps: ProjectWorkDeps) {
 
   async function applyChanges(context: RepoContext, job: Job, approval: Job['approvals'][number]): Promise<Outcome> {
     const { git } = context
-    const first = await verify(context, job, approval.preview)
+    const first = await verify(context, job, approval, approval.preview)
     try {
       await applyPatch(git, first.project, first.diff, job.signal, true)
     } catch (error) {
@@ -179,7 +195,7 @@ export function createProjectWork(deps: ProjectWorkDeps) {
       let checked: Awaited<ReturnType<typeof verify>>
       try {
         // Solo lo firmado, y otra vez las rutas.
-        checked = await verify(context, job, content)
+        checked = await verify(context, job, approval, content)
       } catch (error) {
         if (error instanceof Refused) return done('fallida', error.message)
         throw error
