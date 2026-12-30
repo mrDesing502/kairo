@@ -1,4 +1,4 @@
-import { DAY_STARTED, startDay, type GoogleDeps, type LocalState, type StartDayCloud } from '@kairo/agent'
+import { DAY_STARTED, startDay, type GoogleDeps, type LocalState, type Notifier, type StartDayCloud } from '@kairo/agent'
 import {
   acceptSuggestion,
   addDays,
@@ -49,6 +49,8 @@ type Deps = {
   /** Desde dónde se leen las rutas relativas. */
   baseDir: string
   syncLater: () => void
+  /** Las notificaciones del sistema; sin ellas, los avisos solo salen en la terminal. */
+  notifier?: Pick<Notifier, 'show'>
 }
 
 const REMINDERS_CHECKED = 'reminders.checked'
@@ -102,7 +104,7 @@ function readPlan(path: string): { markdown: string; folder: string } | null {
   }
 }
 
-export function createRoutineCommands({ store, local, clock, device, now, sha256, cloud, google, baseDir, syncLater }: Deps) {
+export function createRoutineCommands({ store, local, clock, device, now, sha256, cloud, google, baseDir, syncLater, notifier }: Deps) {
   /** Los ids de la última lista de sugerencias mostrada: a ellos se refieren los números. */
   let shown: string[] = []
 
@@ -233,10 +235,18 @@ export function createRoutineCommands({ store, local, clock, device, now, sha256
       if (!window) return []
       const tasks = await loadTasks()
       await local.set(REMINDERS_CHECKED, window.to.toISOString())
-      return dueReminders(tasks, window.from, window.to, device).map(({ taskId, at }) => {
-        const title = tasks.find((task) => task.id === taskId)?.fields.title ?? ''
-        return `Recordatorio (${wallClock(new Date(at)).time}): ${title}`
-      })
+      const due = dueReminders(tasks, window.from, window.to, device).map(({ taskId, at }) => ({
+        title: `Recordatorio (${wallClock(new Date(at)).time})`,
+        body: tasks.find((task) => task.id === taskId)?.fields.title ?? '',
+      }))
+      const [first] = due
+      // Una sola por vez: al abrir Kairo tarde pueden juntarse muchos.
+      if (first) {
+        notifier?.show(
+          due.length === 1 ? first : { title: `${due.length} recordatorios`, body: due.map(({ body }) => body).join(' · ') },
+        )
+      }
+      return due.map(({ title, body }) => `${title}: ${body}`)
     },
 
     /** Si hoy ya se inició el día en este equipo. */

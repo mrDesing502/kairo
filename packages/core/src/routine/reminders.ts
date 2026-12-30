@@ -5,10 +5,14 @@ import type { Device, Task } from '../tasks/task.js'
 /** Más adelantado que esto, lo guardado viene de un reloj mal puesto. */
 const CLOCK_SLACK_MS = 3_600_000
 
-/** Las tareas de este equipo cuya hora cae en `(from, to]`. */
+/**
+ * Las tareas cuya hora cae en `(from, to]`. La Mac y el teléfono avisan de todas;
+ * la PC, solo de las suyas y las de cualquiera.
+ */
 export function dueReminders(tasks: Task[], from: Date, to: Date, device: Device): { taskId: string; at: string }[] {
+  const mine = ({ fields: { assignee } }: Task) => device !== 'pc' || assignee === device || assignee === 'cualquiera'
   return tasks
-    .filter((task) => isOpen(task) && (task.fields.assignee === device || task.fields.assignee === 'cualquiera'))
+    .filter((task) => isOpen(task) && mine(task))
     .flatMap(({ id, fields: { dueOn, dueTime } }) => {
       if (dueOn === null || dueTime === null) return []
       const minutes = Number(dueTime.slice(0, 2)) * 60 + Number(dueTime.slice(3))

@@ -32,6 +32,13 @@ describe('dueReminders', () => {
     ]
     expect(ids(tasks, '07:00', '09:00')).toEqual(['en curso', 'mía', 'de todos'])
   })
+
+  it('la Mac y el teléfono avisan de todas, sin importar a quién estén asignadas', () => {
+    const tasks = [task('a', { assignee: 'pc' }), task('b', { assignee: 'mac' }), task('c', { assignee: 'telefono' }), task('d')]
+    for (const device of ['mac', 'telefono'] as const) {
+      expect(dueReminders(tasks, at('07:00'), at('09:00'), device).map((each) => each.taskId)).toEqual(['a', 'b', 'c', 'd'])
+    }
+  })
 })
 
 describe('reminderWindow', () => {

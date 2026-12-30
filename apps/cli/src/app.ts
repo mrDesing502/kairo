@@ -1,4 +1,4 @@
-import { readOutput, type GoogleDeps, type History, type LocalState, type SessionKey } from '@kairo/agent'
+import { readOutput, type GoogleDeps, type History, type LocalState, type Notifier, type SessionKey } from '@kairo/agent'
 import {
   completeTask,
   createTask,
@@ -62,6 +62,8 @@ export type AppDeps = {
   work?: WorkControl
   /** El tablero de OpenBoard; solo en la Mac. */
   board?: BoardControl
+  /** Las notificaciones del sistema; solo en la Mac. */
+  notifier?: Notifier
   /** La del ejecutor de este equipo: solo se muestra en pantalla. */
   sessionKey?: Pick<SessionKey, 'phrase'>
   /** Solo con la hora simulada (`--ahora`): adelanta el reloj. */
@@ -128,7 +130,7 @@ const printable = (text: string) => text.replace(/[^\P{Cc}\n]/gu, ' ')
 
 export function createApp(deps: AppDeps) {
   const { store, local, clock, cloud, queue, google = null, outbox, sha256, device, now, newId, baseDir = '', simulation } = deps
-  const { history, dataFolder, work, sessionKey, board } = deps
+  const { history, dataFolder, work, sessionKey, board, notifier } = deps
   let question: Question | null = null
   let signedIn = false
   let background: Promise<unknown> = Promise.resolve()
@@ -185,6 +187,7 @@ export function createApp(deps: AppDeps) {
     sha256,
     baseDir,
     syncLater,
+    notifier,
     google,
     cloud: cloud && {
       sync: async () => (signedIn ? cloud.syncNow() : 'sin_sesion'),
@@ -206,7 +209,7 @@ export function createApp(deps: AppDeps) {
     board?.tick(boardCloud())
     // Con la contraseña a medio escribir no se muestra nada: queda para el tic siguiente.
     if (question && SECRET.includes(question.kind)) return []
-    return [...(work?.notices() ?? []), ...(board?.notices() ?? []), ...(await routine.reminders())]
+    return [...(work?.notices() ?? []), ...(board?.notices() ?? []), ...(notifier?.notices() ?? []), ...(await routine.reminders())]
   }
 
   async function workCommand(argument: string): Promise<string> {

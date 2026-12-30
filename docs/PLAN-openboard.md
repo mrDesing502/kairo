@@ -91,8 +91,9 @@ Con el comando de Windows y un tablero temporal, el 2026-12-30:
 
 ### Tarea 4: Avisos en la Mac — `feature/avisos-mac`
 
-- [ ] Notificación con `osascript`; el título va como argumento, nunca dentro del guion.
-- [ ] `dueReminders` avisa en la Mac y el celular sin importar el equipo asignado.
+- [x] Notificación con `osascript`; el título va como argumento, nunca dentro del guion. Si se juntan varios, sale una sola. Falta probarla en la Mac.
+- [x] `dueReminders` avisa en la Mac y el celular sin importar el equipo asignado; la PC, solo de lo suyo y lo de cualquiera.
+- [ ] En la Mac: permitir las notificaciones la primera vez (Ajustes del Sistema → Notificaciones → Editor de Scripts). Si están bloqueadas, `osascript` no da error y Kairo no puede saberlo.
 
 ### Tarea 5: App de Android mínima — `feature/app-android`
 
