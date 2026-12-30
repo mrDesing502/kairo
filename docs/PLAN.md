@@ -11,6 +11,8 @@
 **Diseño:** [docs/superpowers/specs/2026-12-27-kairo-design.md](superpowers/specs/2026-12-27-kairo-design.md). Léelo antes de empezar.
 
 > **Primero el backend (2026-12-27):** sigue [PLAN-backend.md](PLAN-backend.md) antes que este plan. Reemplaza las tareas 2 a 5, y su regla de Git (commits automáticos y un PR por fase) sustituye a la de aquí. Las tareas 1 y 6 a 9 quedan para el frontend.
+>
+> **Cambio del 2026-12-30:** sigue [PLAN-openboard.md](PLAN-openboard.md). OpenBoard reemplaza la pantalla principal de la tarea 6, y la tarea 8 se reduce a anotar y ver el estado.
 
 ## Reglas para todas las tareas
 
