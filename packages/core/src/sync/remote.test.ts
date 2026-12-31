@@ -51,6 +51,8 @@ describe('createSupabaseRemote', () => {
 
   it.each([
     [540, '', 'pausado'],
+    [400, 'KA004', 'reloj'],
+    [400, 'KA005', 'lleno'],
     [401, '', 'sin_sesion'],
     [403, '42501', 'sin_sesion'],
     [400, 'PGRST301', 'sin_sesion'],
@@ -63,6 +65,11 @@ describe('createSupabaseRemote', () => {
     const { remote } = client({ status, error: { code, message: 'x' } })
     await expect(remote.push([record])).rejects.toMatchObject({ reason })
     await expect(remote.pull(0)).rejects.toBeInstanceOf(RemoteError)
+  })
+
+  it('pide la hora del servidor y rechaza una que no sea un número', async () => {
+    expect(await client({ data: 1700000000000 }).remote.now()).toBe(1700000000000)
+    await expect(client({ data: 'ahora' }).remote.now()).rejects.toMatchObject({ reason: 'otro' })
   })
 
   it('un fallo de fetch es sin conexión', async () => {

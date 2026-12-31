@@ -2,7 +2,7 @@ import {
   canonical,
   KINDS,
   maxStamp,
-  mergeRecord,
+  mergeStored,
   newOrderSchema,
   recordKey,
   type AnyRec,
@@ -119,6 +119,9 @@ export function createSqliteStore(path: string): SqliteStore {
     return row ? String(row.value) : null
   }
   const readCursor = () => z.coerce.number().int().min(0).catch(0).parse(meta('cursor') ?? 0)
+  const serverTime = () => z.coerce.number().int().min(0).catch(0).parse(meta('serverTime') ?? 0)
+  // La hora con la que se juzga si un sello está adelantado.
+  const now = () => Math.max(Date.now(), serverTime())
   const records = (rows: Record<string, unknown>[]): AnyRec[] =>
     rows.map((row) => decode(row.json)).filter((record) => record !== null)
   const unread = (): unknown[] =>
@@ -133,7 +136,7 @@ export function createSqliteStore(path: string): SqliteStore {
     const key = recordKey(record)
     const row = select.get(key)
     const current = row ? decode(row.json) : null
-    const merged = current ? mergeRecord(current, record) : record
+    const merged = current ? mergeStored(current, record, now()) : record
     upsert.run(key, record.kind, JSON.stringify(merged), state(row?.state as State | undefined))
   }
 
@@ -227,8 +230,14 @@ export function createSqliteStore(path: string): SqliteStore {
     async cursor() {
       return readCursor()
     },
+    async serverTime() {
+      return serverTime()
+    },
+    async seeServerTime(ms) {
+      transaction(() => void setMeta.run('serverTime', String(Math.max(serverTime(), ms))))
+    },
     async lastStamp() {
-      return maxStamp([...records(all()), ...unread()])
+      return maxStamp([...records(all()), ...unread()], now())
     },
     bindAccount(url, userId) {
       const account = JSON.stringify([new URL(url).origin, userId])

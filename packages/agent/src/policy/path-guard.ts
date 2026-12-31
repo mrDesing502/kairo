@@ -31,7 +31,7 @@ const UNCHECKED = 'No se pudo comprobar la ruta.'
 const RESERVED = /^(con|prn|aux|nul|conin\$|conout\$|(com|lpt)[0-9¹²³])\s*(\..*)?$/i
 // `.git` entero: un hook ejecuta código y `config` puede llevar un token en la URL.
 const SECRET_NAME =
-  /^(\.ssh|\.aws|\.gnupg|\.claude|\.git|\.git-credentials|\.npmrc|\.netrc|_netrc)$|^\.env|^id_|\.(pem|key|pfx|p12|ppk)$/i
+  /^(\.ssh|\.aws|\.gnupg|\.claude|\.git|\.git-credentials|\.npmrc|\.netrc|_netrc|\.pypirc|\.docker|\.kube)$|credentials\.json$|^client_secret.*\.json$|firebase-adminsdk.*\.json$|^\.env|^id_|^service[-_]account.*\.json$|\.(env|pem|key|pfx|p12|ppk|p8|jks|keystore)$/i
 
 class Denied extends Error {}
 

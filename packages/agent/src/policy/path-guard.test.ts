@@ -152,6 +152,19 @@ describe('checkPath · rechazado', () => {
     denied(read(join(root, '.env')))
   })
 
+  it.each([
+    '.pypirc', '.docker', '.kube', 'prod.env', 'Local.ENV', 'credentials.json', 'Credentials.JSON', 'service-account.json',
+    'service-account-prod.json', 'service_account_key.json', 'client_secret_123.apps.json', 'app-firebase-adminsdk-x1.json',
+    'application_default_credentials.json', 'AuthKey_1.p8', 'firma.jks', 'debug.KEYSTORE',
+  ])('nombres protegidos en cualquier nivel: %s', (name) => {
+    denied(read(join(root, name)))
+    denied(write(join(root, 'Sub', name, 'x.txt')))
+  })
+
+  it.each(['.dockerignore', 'Dockerfile', 'environment.ts', 'credentials.ts', 'service.json'])('%s sigue permitido', (name) => {
+    expect(read(join(root, name))).toMatchObject({ allowed: true })
+  })
+
   it('leer dentro de .git, que puede llevar un token', () => {
     denied(read(join(root, '.git', 'config')))
     denied(read(join(root, '.git')))

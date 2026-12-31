@@ -1,7 +1,6 @@
 import { canonical } from '../record/canonical.js'
-import { mergeRecord } from '../record/merge.js'
 import type { AnyRec } from '../record/record.js'
-import { maxStamp, recordKey, type Store } from './store.js'
+import { maxStamp, mergeStored, recordKey, type Store } from './store.js'
 
 type Row = { record: AnyRec; state: 'enviado' | 'pendiente' | 'apartado' }
 
@@ -12,9 +11,12 @@ export function createMemoryStore(): Store {
   let rows = new Map<string, Row>()
   let unread = new Map<string, unknown>()
   let cursor = 0
+  let server = 0
+  // La hora con la que se juzga si un sello está adelantado.
+  const now = () => Math.max(Date.now(), server)
 
   const merged = (current: AnyRec | undefined, incoming: AnyRec) =>
-    copy(current ? mergeRecord(current, incoming) : incoming)
+    copy(current ? mergeStored(current, incoming, now()) : incoming)
 
   const unchanged = (sent: AnyRec[], state: Row['state']) => {
     for (const record of sent) {
@@ -63,8 +65,14 @@ export function createMemoryStore(): Store {
     async cursor() {
       return cursor
     },
+    async serverTime() {
+      return server
+    },
+    async seeServerTime(ms) {
+      server = Math.max(server, ms)
+    },
     async lastStamp() {
-      return maxStamp([...[...rows.values()].map((row) => row.record), ...unread.values()])
+      return maxStamp([...[...rows.values()].map((row) => row.record), ...unread.values()], now())
     },
   }
 }

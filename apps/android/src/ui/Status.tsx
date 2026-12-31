@@ -13,6 +13,8 @@ const LABEL: Record<SyncState, string> = {
   sin_conexion: 'Sin internet',
   sin_sesion: 'Sesión vencida',
   pausado: 'Proyecto pausado',
+  reloj: 'Hora adelantada',
+  lleno: 'Nube llena',
   error: 'Error al enviar',
 }
 
@@ -21,6 +23,8 @@ export const HELP: Partial<Record<SyncState, string>> = {
   sin_conexion: 'Sigue anotando. Se enviará al volver la conexión.',
   sin_sesion: 'Tu sesión venció. Sigue anotando y toca el estado para entrar de nuevo.',
   pausado: 'El proyecto de Supabase está pausado. Sigue anotando; se enviará al reactivarlo.',
+  reloj: 'La hora de este equipo está adelantada: corrígela para sincronizar.',
+  lleno: 'La nube está llena: lo nuevo se queda en este teléfono. Se sigue descargando.',
   error: 'No pude sincronizar. Sigue anotando; lo intento otra vez en un momento.',
 }
 

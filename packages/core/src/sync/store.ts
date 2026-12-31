@@ -1,4 +1,5 @@
-import { stampSchema, type Stamp } from '../record/stamp.js'
+import { mergeRecord } from '../record/merge.js'
+import { isAheadOf, MIN_STAMP, stampSchema, type Stamp } from '../record/stamp.js'
 import type { AnyRec, Kind } from '../record/record.js'
 
 export type Aside = {
@@ -25,6 +26,10 @@ export interface Store {
   aside(): Promise<Aside>
   cursor(): Promise<number>
   lastStamp(): Promise<Stamp | null>
+  /** La mayor hora de servidor vista, en ms; 0 si ninguna. */
+  serverTime(): Promise<number>
+  /** Solo avanza. */
+  seeServerTime(ms: number): Promise<void>
 }
 
 const field = (value: unknown, key: string): unknown =>
@@ -44,10 +49,22 @@ export function stampsOf(value: unknown): Stamp[] {
   return Object.values(stamps).filter((stamp): stamp is Stamp => stampSchema.safeParse(stamp).success)
 }
 
-export function maxStamp(values: Iterable<unknown>): Stamp | null {
+/** El mayor sello, sin contar los adelantados: el reloj que arrancara desde ellos no se recuperaría. */
+export function maxStamp(values: Iterable<unknown>, now = Date.now()): Stamp | null {
   let max: Stamp | null = null
   for (const value of values) {
-    for (const stamp of stampsOf(value)) if (max === null || stamp > max) max = stamp
+    for (const stamp of stampsOf(value)) if (!isAheadOf(stamp, now) && (max === null || stamp > max)) max = stamp
   }
   return max
+}
+
+/**
+ * La fusión de un `Store`: lo guardado con un sello adelantado cede ante lo que llegue. Si no, un cambio
+ * hecho ya con la hora corregida se perdería.
+ */
+export function mergeStored(current: AnyRec, incoming: AnyRec, now = Date.now()): AnyRec {
+  const stamps = Object.fromEntries(
+    Object.entries(current.stamps).map(([key, stamp]) => [key, isAheadOf(stamp, now) ? MIN_STAMP : stamp]),
+  )
+  return mergeRecord({ ...current, stamps }, incoming)
 }

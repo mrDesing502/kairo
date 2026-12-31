@@ -8,6 +8,7 @@ import { createProjectWork } from '../claude/work.js'
 import type { HistoryEntry } from '../store/history.js'
 import type { Job, Outcome } from '../worker/worker.js'
 import { commandProof, deriveCommandKey, rememberYes, removeCommandKey, saveCommandKey } from './command-approval.js'
+import { rememberRequest } from './requests.js'
 
 vi.setConfig({ testTimeout: 60_000 })
 
@@ -62,6 +63,8 @@ async function attempt(approvals: Approval[]) {
       throw new Error('Un comando no llama a Claude.')
     },
   })
+  // Pedida en este equipo, como llega de la CLI: una sola vez.
+  if (!values.has('pedidos')) await rememberRequest(local, job.order, sha256)
   return { outcome: await work.execute(job), asked, used }
 }
 

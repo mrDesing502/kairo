@@ -10,6 +10,7 @@ import { createProjectWork, type ProjectWorkDeps } from '../claude/work.js'
 import type { HistoryEntry } from '../store/history.js'
 import type { Job, Outcome } from '../worker/worker.js'
 import { rememberProposal } from './proposals.js'
+import { rememberRequest } from './requests.js'
 
 // Cada prueba lanza decenas de procesos de git: en Windows no caben en 5 s.
 vi.setConfig({ testTimeout: 30_000 })
@@ -67,6 +68,7 @@ beforeEach(() => {
   gitEnv = { GIT_CONFIG_GLOBAL: join(base, 'gitconfig'), GIT_CONFIG_NOSYSTEM: '1' }
   values = new Map([['carpetas', JSON.stringify([join(base, 'proyectos')])]])
   history = []
+  asked.clear()
   claudeCalls = 0
 })
 afterEach(() => {
@@ -75,8 +77,25 @@ afterEach(() => {
   rmSync(base, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 })
 })
 
+const asked = new Set<string>()
+/** La persona vuelve a pedir lo mismo: cada petición vale para una sola preparación. */
+const askAgain = () => asked.clear()
+
+/** Como si cada orden se hubiera pedido en este equipo, que es como llega de la CLI. */
+const requested = (real: ReturnType<typeof createProjectWork>): ReturnType<typeof createProjectWork> => ({
+  ...real,
+  async execute(job) {
+    const key = JSON.stringify([job.order.id, job.order.project, job.order.request])
+    if (!asked.has(key)) {
+      asked.add(key)
+      await rememberRequest(local, job.order, sha256)
+    }
+    return real.execute(job)
+  },
+})
+
 const work = (extra: Partial<ProjectWorkDeps> = {}) =>
-  createProjectWork({
+  requested(createProjectWork({
     local, sha256, dataFolder: join(base, 'datos'), history: { add: (entry) => void history.push(entry) }, tempDir: join(base, 'temporal'),
     gitEnv,
     run: async () => {
@@ -84,7 +103,7 @@ const work = (extra: Partial<ProjectWorkDeps> = {}) =>
       return { ok: true, text: 'no' }
     },
     ...extra,
-  })
+  }))
 
 const ORDER = '11111111-1111-4111-8111-111111111111'
 
@@ -199,6 +218,18 @@ describe('commit', () => {
     expect(failed(outcome)).toContain('.env')
     expect(action).toBe('')
     const blob = git(project, 'hash-object', '--', '.env').trim()
+    expect(() => git(project, 'cat-file', '-e', blob)).toThrow()
+  })
+
+  it('un credentials.json sin seguimiento detiene el commit y su contenido no sube', async () => {
+    put(project, 'a.txt', 'b\n')
+    put(project, 'credentials.json', '{"clave":"secreta"}\n')
+    const attempt = job('/commit x')
+    const reason = failed(await work().execute(attempt.value))
+    expect(reason).toContain('credentials.json')
+    expect(reason).not.toContain('secreta')
+    expect(attempt.asked).toEqual([])
+    const blob = git(project, 'hash-object', '--', 'credentials.json').trim()
     expect(() => git(project, 'cat-file', '-e', blob)).toThrow()
   })
 
@@ -377,6 +408,7 @@ describe('push', () => {
     const before = remoteHead()
     expect(done((await propose('/push', LOCAL)).outcome)).toMatch(/nada que subir/)
     commitFile('dos.txt', '2\n')
+    askAgain()
     const { action, preview } = await propose('/push', LOCAL)
     expect(preview).toMatchObject({ remoto: before, archivos: ['dos.txt'], avisos: [] })
     done((await run('/push', action, preview, LOCAL)).outcome)
@@ -398,6 +430,7 @@ describe('push', () => {
     other()
     expect(failed((await propose('/push', LOCAL)).outcome)).toMatch(/trae/i)
     git(project, 'fetch', '-q', 'origin')
+    askAgain()
     expect(failed((await propose('/push', LOCAL)).outcome)).toMatch(/trae/i)
   })
 
@@ -425,6 +458,7 @@ describe('push', () => {
     git(project, 'push', '-q', 'origin', 'estable')
     git(remote, 'symbolic-ref', 'HEAD', 'refs/heads/estable')
     commitFile('dos.txt', '2\n')
+    askAgain()
     expect(failed((await propose('/push', LOCAL)).outcome)).toMatch(/por defecto/)
   })
 
@@ -507,6 +541,7 @@ describe('push', () => {
     git(project, 'config', '--add', 'remote.origin.pushurl', join(base, 'b.git'))
     expect(failed((await propose('/push', LOCAL)).outcome)).toMatch(/más de una/i)
     git(project, 'remote', 'remove', 'origin')
+    askAgain()
     expect(failed((await propose('/push', LOCAL)).outcome)).toMatch(/origin/)
   })
 
@@ -531,6 +566,7 @@ describe('push', () => {
     commitFile('uno.txt', '1\n')
     const { action, preview } = await propose('/push', LOCAL)
     git(project, 'config', key, value)
+    askAgain()
     expect(failed((await propose('/push', LOCAL)).outcome)).toMatch(/configuración/)
     expect(failed((await run('/push', action, preview, LOCAL)).outcome)).toMatch(/configuración/)
     expect(remoteHas('refs/heads/feature/x')).toBe(false)

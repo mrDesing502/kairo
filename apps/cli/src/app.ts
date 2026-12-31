@@ -132,6 +132,8 @@ const STATE_TEXT: Record<SyncState, string> = {
   sin_conexion: 'Sin conexión. Lo que anotes se envía después.',
   sin_sesion: 'Sin sesión. Usa /entrar.',
   pausado: 'El proyecto de Supabase está pausado.',
+  reloj: 'La hora de este equipo está adelantada: corrígela para sincronizar.',
+  lleno: 'La nube está llena: lo nuevo se queda en este equipo. Se sigue descargando.',
   error: 'No se pudo sincronizar.',
 }
 

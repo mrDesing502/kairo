@@ -74,6 +74,7 @@ async function main() {
   mkdirSync(folder, { recursive: true })
   const store = createSqliteStore(join(folder, 'kairo.sqlite'))
   const clock = createClock(device, Date.now, (await store.lastStamp()) ?? undefined)
+  clock.seeServerTime(await store.serverTime())
 
   let cloud: ReturnType<typeof createCloud> | null = null
   let queue: OrderQueue | null = null
