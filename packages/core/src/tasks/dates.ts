@@ -1,15 +1,19 @@
 import * as es from 'chrono-node/es'
+import type { Repeat } from './task.js'
 import { NUMBER, toNumber } from './text.js'
 
 /** America/Guatemala: UTC-6 todo el año, sin horario de verano. */
 const OFFSET_MINUTES = -360
 
-export type Due = { title: string; dueOn: string | null; dueTime: string | null }
+export type Due = { title: string; dueOn: string | null; dueTime: string | null; repeat?: Repeat }
 
 type Period = 'manana' | 'madrugada' | 'tarde' | 'noche' | 'am' | 'pm'
 /** `said` es la hora como se dijo; `period`, la franja pegada a la hora. */
 type Time = { hour: number; minute: number; said: number; period?: Period }
-type Found = { date?: string; time?: Time; franja?: Period; weekly?: boolean }
+/** `weekday` y `day` fijan la fecha por sí solos. */
+type Every = { every: Repeat['every']; weekday?: string; day?: number }
+/** `monthDay`: el día del mes que se dijo. */
+type Found = { date?: string; time?: Time; franja?: Period; weekly?: boolean; monthDay?: number; repeat?: Every }
 
 const WEEKDAY = 'lunes|martes|miercoles|jueves|viernes|sabado|domingo'
 const MONTH = 'enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|setiembre|octubre|noviembre|diciembre'
@@ -18,6 +22,9 @@ const TIME =
   `(?: (?:de|en|por) la (?<period>manana|tarde|noche|madrugada)| ?(?<half>[ap])\\.? ?m\\.?| del (?<midday>mediodia))?` +
   `|(?:al|a) (?<noon>mediodia))`
 const FRANJA = '(?:por|en) la (?<franja>manana|tarde|noche)'
+const REPEAT =
+  `(?:cada (?<every>dia|semana|mes)|(?<daily>todos los dias)|(?<weeks>todas las semanas)|(?<months>todos los meses)|cada (?<single>${WEEKDAY})` +
+  `|todos los (?<plural>lunes|martes|miercoles|jueves|viernes|sabados|domingos)|el (?<monthly>\\d{1,2}) de cada mes)`
 const DATE =
   `(?:(?:(?:para|antes de) )?(?<day>pasado manana|manana|hoy)` +
   `|(?:para )?esta (?<today>manana|tarde|noche)` +
@@ -27,6 +34,19 @@ const DATE =
   `|(?:para )?(?<bare>${WEEKDAY}))`
 // Tras estas palabras la fecha describe algo («el informe del lunes», «cada viernes») y se queda en el título.
 export const DESCRIBES = /(?:^| )(?:de|del|la|las|los|lo|un|una|en|sobre|con|por|a|y|o|que|desde|hasta|cada|pasado|ultimo)$/
+
+// Cualquier repetición que quede en el título no se entendió: no se le pone fecha ni se recorta.
+const WEEKDAYS = 'lunes|martes|miercoles|jueves|viernes|sabados?|domingos?'
+const PERIODS = 'dias?|semanas?|mes(?:es)?|anos?|quincenas?|horas?|minutos?|bimestres?|trimestres?|semestres?|mananas?|tardes?|noches?'
+const UNREAD_REPEAT = new RegExp(
+  `(?<![\\p{L}\\d])(?:cada (?:\\d+|(?:(?:${NUMBER}|otro|primer|segundo|tercer|ultimo) )?(?:${PERIODS}|${WEEKDAYS}|fin(?:es)? de semana))` +
+    `|todos los (?:(?:\\d+|${NUMBER}) )?(?:dias|meses|anos|fines de semana|${WEEKDAYS})` +
+    `|todas las (?:semanas|quincenas|mananas|tardes|noches)` +
+    `|los (?:lunes|martes|miercoles|jueves|viernes|sabados|domingos|fines de semana)` +
+    `|(?:${WEEKDAYS}) a (?:${WEEKDAYS})` +
+    `|a diario|(?:diaria|semanal|quincenal|mensual|anual)mente)(?![\\p{L}\\d])`,
+  'u',
+)
 
 // «la reunión del lunes a las 3»: la hora es de lo descrito, no de la tarea.
 const DESCRIBED_DATE = new RegExp(
@@ -45,8 +65,11 @@ const DATE_WORD = new RegExp(
 )
 
 const START = '(?<![^\\s,])'
-const END_PATTERNS = [TIME, FRANJA, DATE].map((source) => new RegExp(`${START}${source}$`))
-const BEGIN_PATTERNS = [TIME, FRANJA, DATE].map((source) => new RegExp(`^${source}(?=[\\s,])`))
+// La repetición antes que la fecha: «el 5 de cada mes» no es solo «el 5».
+const SOURCES = [TIME, FRANJA, REPEAT, DATE]
+const KIND = { franja: 1, repeat: 2, date: 3 }
+const END_PATTERNS = SOURCES.map((source) => new RegExp(`${START}${source}$`))
+const BEGIN_PATTERNS = SOURCES.map((source) => new RegExp(`^${source}(?=[\\s,])`))
 
 const pad = (value: number) => String(value).padStart(2, '0')
 const isoDay = (year: number, month: number, day: number) => `${year}-${pad(month)}-${pad(day)}`
@@ -105,7 +128,7 @@ function readDate(groups: Record<string, string | undefined>, now: Date): Found 
   }
   if (groups.dayOfMonth !== undefined) {
     const date = dayOfMonth(Number(groups.dayOfMonth), today)
-    return date === null ? null : { date }
+    return date === null ? null : { date, monthDay: Number(groups.dayOfMonth) }
   }
   if (groups.weekday !== undefined) {
     const date = calendarDay(groups.weekday, now)
@@ -113,7 +136,21 @@ function readDate(groups: Record<string, string | undefined>, now: Date): Found 
     return { date: groups.next !== undefined && date === today ? addDays(date, 7) : date, weekly: true }
   }
   const date = calendarDay(groups.monthDay ?? '', now)
-  return date === null ? null : { date }
+  return date === null ? null : { date, monthDay: Number(date.slice(8)) }
+}
+
+function readRepeat(groups: Record<string, string | undefined>): Found | null {
+  if (groups.monthly !== undefined) {
+    const day = Number(groups.monthly)
+    return day >= 1 && day <= 31 ? { repeat: { every: 'mes', day } } : null
+  }
+  if (groups.every !== undefined) return { repeat: { every: groups.every as Repeat['every'] } }
+  if (groups.daily !== undefined) return { repeat: { every: 'dia' } }
+  if (groups.weeks !== undefined) return { repeat: { every: 'semana' } }
+  if (groups.months !== undefined) return { repeat: { every: 'mes' } }
+  // «sabados» → «sabado»; «lunes» se queda.
+  const weekday = groups.single ?? groups.plural?.replace(/os$/, 'o')
+  return { repeat: { every: 'semana', weekday } }
 }
 
 /** Sin indicación, de 1 a 6 es de la tarde y de 7 a 12 se deja como se dice. */
@@ -147,7 +184,8 @@ function readTime(groups: Record<string, string | undefined>): Found | null {
 function readMatch(kind: number, match: RegExpExecArray, now: Date): Found | null {
   const groups = match.groups ?? {}
   if (kind === 0) return readTime(groups)
-  if (kind === 1) return { franja: groups.franja as Period }
+  if (kind === KIND.franja) return { franja: groups.franja as Period }
+  if (kind === KIND.repeat) return readRepeat(groups)
   return readDate(groups, now)
 }
 
@@ -170,14 +208,37 @@ function toDue(title: string, found: Found, now: Date): Due | null {
   const time = found.time && applyFranja(found.time, found.franja)
   if (time === null) return null
   const dueTime = time ? `${pad(time.hour)}:${pad(time.minute)}` : null
-  let dueOn = found.date ?? null
+  let { date, weekly, monthDay } = found
+  const { repeat } = found
+  if (repeat?.weekday !== undefined || repeat?.day !== undefined) {
+    // «cada lunes el 5» son dos fechas.
+    if (date !== undefined) return null
+    weekly = repeat.weekday !== undefined
+    monthDay = repeat.day
+    const first = weekly ? calendarDay(repeat.weekday ?? '', now) : dayOfMonth(repeat.day ?? 0, current.date)
+    if (first === null) return null
+    date = first
+  }
+  let dueOn = date ?? null
   if (dueTime !== null) {
     const passed = (date: string) => date === current.date && dueTime <= current.time
     if (dueOn === null) dueOn = passed(current.date) ? addDays(current.date, 1) : current.date
     // «el domingo a las 8», dicho un domingo a las 10, es el domingo que viene.
-    else if (found.weekly && passed(dueOn)) dueOn = addDays(dueOn, 7)
+    else if (weekly && passed(dueOn)) dueOn = addDays(dueOn, 7)
+    else if (repeat?.every === 'mes' && monthDay !== undefined && passed(dueOn)) {
+      dueOn = dayOfMonth(monthDay, addDays(current.date, 1))
+      if (dueOn === null) return null
+    }
   }
-  return { title, dueOn, dueTime }
+  if (!repeat) return { title, dueOn, dueTime }
+  dueOn ??= current.date
+  const { every } = repeat
+  return {
+    title,
+    dueOn,
+    dueTime,
+    repeat: every === 'mes' ? { every, day: monthDay ?? Number(dueOn.slice(8)) } : { every },
+  }
 }
 
 type Cut = { found: Found; start: number; end: number }
@@ -205,12 +266,16 @@ function scan(title: string, norm: string, from: 'start' | 'end', now: Date): Cu
         const capitalized = /^(?:para )?\p{Lu}\p{Ll}/u.test(title.slice(match.index))
         if (before === '' || capitalized || DESCRIBES.test(before) || NAMES_DAY.test(before)) continue
       }
+      if (kind === KIND.repeat && from === 'end') {
+        // «el informe de cada viernes» describe: no es una repetición.
+        if (DESCRIBES.test(norm.slice(0, match.index).replace(/[\s,]+$/, ''))) continue
+      }
       const value = readMatch(kind, match, now)
       if (value === null) return null
 
       if (from === 'end') {
         cursor = norm.slice(0, match.index).replace(/[\s,]+$/, '').length
-        if (kind === 2 && DESCRIBES.test(norm.slice(0, cursor))) return null
+        if (kind === KIND.date && DESCRIBES.test(norm.slice(0, cursor))) return null
       } else {
         cursor = norm.length - rest.slice(match[0].length).replace(/^[\s,]+/, '').length
       }
@@ -218,10 +283,10 @@ function scan(title: string, norm: string, from: 'start' | 'end', now: Date): Cu
       used.add(kind)
       // Una franja sola («correr por la mañana») no es una fecha: no corta nada.
       // Al principio sí entra en el corte si sigue a una fecha («mañana por la tarde llamar»).
-      if (kind !== 1) {
+      if (kind !== KIND.franja) {
         if (from === 'end') end = cursor
         else start = cursor
-      } else if (from === 'start' && (found.date !== undefined || found.time !== undefined)) {
+      } else if (from === 'start' && hasDue({ found, start, end })) {
         start = cursor
       }
       matched = true
@@ -233,7 +298,7 @@ function scan(title: string, norm: string, from: 'start' | 'end', now: Date): Cu
   }
 }
 
-const hasDue = (cut: Cut) => cut.found.date !== undefined || cut.found.time !== undefined
+const hasDue = ({ found }: Cut) => found.date !== undefined || found.time !== undefined || found.repeat !== undefined
 
 /**
  * ¿Queda en medio una palabra de fecha que no se puede resolver? Con fecha ya leída, las que describen
@@ -272,11 +337,14 @@ export function extractDue(title: string, norm: string, now: Date): Due {
 
   if (!tail && !lead) return whole
   if ((tail?.found.date && lead?.found.date) || (tail?.found.time && lead?.found.time)) return whole
+  if (tail?.found.repeat && lead?.found.repeat) return whole
 
   const found: Found = { ...lead?.found, ...tail?.found, franja: tail?.found.franja ?? lead?.found.franja }
   const from = lead?.start ?? 0
   const to = head.length
-  if (hasLooseDate(norm.slice(from, to), found.date !== undefined)) return whole
+  const middle = norm.slice(from, to)
+  if (UNREAD_REPEAT.test(middle)) return whole
+  if (hasLooseDate(middle, found.date !== undefined || found.repeat !== undefined)) return whole
   return toDue(title.slice(from, to), found, now) ?? whole
 }
 

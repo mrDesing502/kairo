@@ -105,9 +105,7 @@ describe('el título no se daña', () => {
     ['Anota revisar la reunión del lunes', crear('revisar la reunión del lunes')],
     ['Anota revisar la reunión del lunes a las 3', crear('revisar la reunión del lunes a las 3')],
     ['Anota preparar el plan de la mañana a las 8', crear('preparar el plan de la mañana a las 8')],
-    ['Anota limpiar cada viernes a las 3', crear('limpiar cada viernes a las 3')],
     ['Anota revisar las notas de ayer y de hoy', crear('revisar las notas de ayer y de hoy')],
-    ['Anota limpiar cada viernes', crear('limpiar cada viernes')],
     ['Anota correr por la mañana', crear('correr por la mañana')],
     ['Anota pagar el 30 de febrero', crear('pagar el 30 de febrero')],
     ['Anota llamar a las 25:00', crear('llamar a las 25:00')],
@@ -360,5 +358,91 @@ describe('posponer', () => {
     'recuérdamelo',
   ])('«%s» es desconocido', (text) => {
     expect(parseCommand(text, NOW)).toEqual(desconocido(text))
+  })
+})
+
+describe('tareas que se repiten', () => {
+  const dia = { every: 'dia' } as const
+  const semana = { every: 'semana' } as const
+  const mes = (day: number) => ({ every: 'mes', day }) as const
+  const rep = (title: string, repeat: Draft['repeat'], dueOn: string, dueTime: string | null = null) =>
+    crear(title, { dueOn, dueTime, repeat })
+  const basura = rep('sacar la basura', semana, '2026-12-28')
+  const renta = rep('pagar la renta', mes(5), '2027-01-05')
+  const noche = rep('sacar la basura', semana, '2026-12-28', '19:00')
+
+  check([
+    ['Anota sacar la basura cada día', rep('sacar la basura', dia, '2026-12-27')],
+    ['Anota sacar la basura todos los días a las 8', rep('sacar la basura', dia, '2026-12-28', '08:00')],
+    ['Anota correr cada día a las 11', rep('correr', dia, '2026-12-27', '11:00')],
+    ['Anota correr cada día por la noche a las 8', rep('correr', dia, '2026-12-27', '20:00')],
+    ['Anota regar cada semana', rep('regar', semana, '2026-12-27')],
+    ['Anota regar cada semana a las 8', rep('regar', semana, '2026-12-28', '08:00')],
+    ['Anota regar todas las semanas a las 8', rep('regar', semana, '2026-12-28', '08:00')],
+    ['Recuérdame todos los meses pagar la luz', rep('pagar la luz', mes(27), '2026-12-27')],
+    ['Anota pagar la renta todos los meses el 5', renta],
+    ['Anota pagar cada mes', rep('pagar', mes(27), '2026-12-27')],
+    ['Anota sacar la basura cada lunes', basura],
+    ['Anota sacar la basura todos los lunes.', basura],
+    ['Anota lavar el carro todos los domingos', rep('lavar el carro', semana, '2026-12-27')],
+    ['Anota lavar el carro cada domingo a las 8', rep('lavar el carro', semana, '2027-01-03', '08:00')],
+    ['Anota pagar la renta cada mes el 5', renta],
+    ['Anota pagar la renta el 5 de cada mes', renta],
+    ['Anota cada mes el 5 pagar la renta', renta],
+    ['Anota el 5 de cada mes pagar la renta', renta],
+    ['Anota cerrar caja el 31 de cada mes', rep('cerrar caja', mes(31), '2026-12-31')],
+    ['Anota pagar cada mes el 27 a las 9', rep('pagar', mes(27), '2027-01-27', '09:00')],
+    ['Anota regar cada semana el viernes', rep('regar', semana, '2027-01-01')],
+    ['Recuérdame cada lunes sacar la basura', basura],
+    ['Recuérdame cada lunes, sacar la basura', basura],
+    ['Recuérdame cada lunes a las 7 de la noche sacar la basura', noche],
+    ['Recuérdame a las 7 de la noche cada lunes sacar la basura', noche],
+    ['Anota sacar la basura a las 7 de la noche cada lunes', noche],
+    ['Anota sacar la basura cada lunes a las 7 de la noche', noche],
+    [
+      'Anota sacar la basura cada lunes a las 7 de la noche, 15 minutos antes',
+      crear('sacar la basura', { dueOn: '2026-12-28', dueTime: '19:00', repeat: semana, remindBefore: 15 }),
+    ],
+    ['Anota limpiar cada viernes', rep('limpiar', semana, '2027-01-01')],
+    ['Anota limpiar cada viernes a las 3', rep('limpiar', semana, '2027-01-01', '15:00')],
+    ['Anota para la Mac cada lunes revisar logs', crear('revisar logs', { assignee: 'mac', dueOn: '2026-12-28', repeat: semana })],
+  ])
+
+  it.each([
+    'regar cada 2 semanas',
+    'regar cada dos semanas a las 8',
+    'regar cada quince días a las 8',
+    'entrenar cada lunes y jueves',
+    'entrenar cada lunes y jueves a las 7',
+    'entrenar cada lunes, jueves',
+    'regar cada lunes, cada jueves',
+    'abrir de lunes a viernes a las 8',
+    'renovar cada año mañana',
+    'sacar la basura cada lunes el 5',
+    'sacar cada lunes mañana',
+    'cada lunes llamar a Ana el viernes',
+    'cada lunes reunión a las 8',
+    'enviar el informe de cada viernes',
+    'enviar el informe de cada viernes mañana',
+    'preparar la reunión de todos los lunes',
+    'preparar la reunión de todos los lunes a las 8',
+    'revisar la reunión del lunes cada día a las 3',
+    'regar todas las noches a las 8',
+    'preparar el informe de todos los meses',
+    'preparar el informe de todas las semanas a las 8',
+    'regar los lunes a las 8',
+    'pagar diariamente a las 8',
+    'pagar el 32 de cada mes',
+    'pagar cada mes el día 5 a las 8',
+    'pagar mañana la cuota cada mes',
+    'sacar la basura cada lunes, 15 minutos antes',
+    'cerrar el primer lunes de cada mes a las 8',
+  ])('«%s» queda entera y sin fecha', (title) => {
+    expect(parseCommand(`Anota ${title}`, NOW)).toEqual(crear(title))
+    expect(parseCommand(`Anota ${title}`, NOW)).not.toHaveProperty('draft.repeat')
+  })
+
+  it('sin algo que hacer no crea nada', () => {
+    expect(parseCommand('Anota cada lunes', NOW)).toEqual(desconocido('Anota cada lunes'))
   })
 })

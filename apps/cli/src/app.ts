@@ -7,6 +7,7 @@ import {
   editTask,
   findTasks,
   isOpen,
+  nextOccurrence,
   nextTask,
   parseCommand,
   rankTasks,
@@ -104,6 +105,7 @@ const HELP = `Escribe lo que necesites, por ejemplo:
   dame 5 minutos · necesito YouTube para <motivo>
   recuérdame llamar a Ana mañana a las 3, 15 minutos antes · avísame 10 minutos antes de llamar a Ana
   pospón llamar a Ana 10 minutos · tras un recordatorio: en 10 minutos · mañana
+  anota sacar la basura cada lunes a las 7 de la noche (también: cada día, cada mes el 5)
 Comandos: /entrar /sync /estado /lista /archivar <texto> /ayuda /salir
 Horario: /horario [25/5|50/10] · /enfoque [aceptar]
 Rutina: /iniciar-dia · /prioridades · /cierre
@@ -295,12 +297,28 @@ export function createApp(deps: AppDeps) {
     if (typeof action !== 'string') {
       return 'posponer' in action ? snooze(task, action.posponer) : remindEarly(task, action.avisar)
     }
-    await save(
-      action === 'completar'
-        ? completeTask(task, clock, now().toISOString())
-        : editTask(task, { status: 'archivada' }, clock),
-    )
-    return `${action === 'completar' ? 'Hecha' : 'Archivada'}: ${task.fields.title}`
+    if (action === 'archivar') {
+      await save(editTask(task, { status: 'archivada' }, clock))
+      return `Archivada: ${task.fields.title}${task.fields.repeat ? '\nYa no se repetirá.' : ''}`
+    }
+    const done = completeTask(task, clock, now().toISOString())
+    // Primero la siguiente: si se corta, repetir no pierde la serie ni la duplica.
+    const following = await addFollowing(done)
+    await save(done)
+    return `Hecha: ${task.fields.title}${following ? `\nLa próxima: ${describeTask(following)}` : ''}`
+  }
+
+  /** La siguiente de una que se repite. Si ya existía (se reabrió), no se toca y solo se muestra abierta. */
+  async function addFollowing(done: Task): Promise<Task | null> {
+    const following = nextOccurrence(done)
+    if (!following) return null
+    const stored = (await store.list('task')).find((each) => each.id === following.id)
+    if (stored) {
+      const known = taskSchema.safeParse(stored).data
+      return known && isOpen(known) ? known : null
+    }
+    await store.saveLocal(asRecord(following))
+    return following
   }
 
   async function choose(action: Action, query: string): Promise<string> {

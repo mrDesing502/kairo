@@ -8,6 +8,14 @@ export type Device = (typeof DEVICES)[number]
 const isoDate = z.iso.date()
 const instant = z.iso.datetime({ precision: 3 })
 
+/** Cada cuánto se repite. `day` recuerda el 31 al pasar por febrero. */
+const repeatSchema = z.discriminatedUnion('every', [
+  z.object({ every: z.literal('dia') }),
+  z.object({ every: z.literal('semana') }),
+  z.object({ every: z.literal('mes'), day: z.int().min(1).max(31) }),
+])
+export type Repeat = z.infer<typeof repeatSchema>
+
 const shape = {
   title: z.string().trim().min(1).max(200),
   notes: z.string(),
@@ -27,6 +35,8 @@ const shape = {
   remindBefore: z.int().min(1).max(1440).nullable().optional(),
   /** Hasta cuándo se pospuso el aviso; la fecha límite no cambia. */
   snoozedUntil: instant.nullable().optional(),
+  /** Un solo campo, para que la fusión lo tome entero. */
+  repeat: repeatSchema.nullable().optional(),
 }
 /** Admite campos que añada otra versión de la app. */
 const storedFields = z.looseObject(shape)

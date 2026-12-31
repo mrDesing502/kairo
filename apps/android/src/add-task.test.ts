@@ -32,6 +32,17 @@ describe('anotar', () => {
     expect(second).not.toHaveProperty('remindBefore')
   })
 
+  it('guarda la repetición, y sin fecha reconocida tampoco', async () => {
+    const { store, add } = setup()
+    const text = 'Sacar la basura cada lunes'
+    await add(text, false)
+    await add(text, true)
+    const [first, second] = (await store.pending(10)).map((record) => taskSchema.parse(record).fields)
+    expect(first).toMatchObject({ title: 'Sacar la basura', dueOn: '2027-01-04', repeat: { every: 'semana' } })
+    expect(second).toMatchObject({ title: text, dueOn: null })
+    expect(second).not.toHaveProperty('repeat')
+  })
+
   it('el doble toque no crea dos', async () => {
     const { store, add } = setup()
     const results = await Promise.all([add('Comprar café', false), add('Comprar café', false)])

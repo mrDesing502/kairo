@@ -40,7 +40,7 @@ export function Home({ services, onLeave }: { services: Services; onLeave: (canR
       <TaskRow
         theme={theme}
         title={item.title}
-        due={dueLabel(item.dueOn, item.dueTime, now)}
+        due={dueLabel(item.dueOn, item.dueTime, now, null, item.repeat)}
         place={item.place}
         rejected={item.rejected}
         first={index === 0}

@@ -37,4 +37,13 @@ describe('saludo y fechas', () => {
     expect(dueLabel('2026-12-30', '15:00', now, 15)).toBe('Hoy, 3:00 p. m. · avisa 15 min antes')
     expect(dueLabel('2026-12-30', null, now, 15)).toBe('Hoy')
   })
+
+  it('dice si se repite', () => {
+    const now = new Date('2026-12-30T16:00:00.000Z')
+    expect(dueLabel('2026-12-30', '15:00', now, 15, { every: 'semana' })).toBe(
+      'Hoy, 3:00 p. m. · avisa 15 min antes · cada semana',
+    )
+    expect(dueLabel('2026-12-30', null, now, null, { every: 'mes', day: 30 })).toBe('Hoy · cada mes')
+    expect(dueLabel(null, null, now, null, { every: 'dia' })).toBe('Sin fecha · cada día')
+  })
 })

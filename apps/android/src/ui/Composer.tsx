@@ -24,7 +24,7 @@ export function Composer({ theme, add, onSaved }: Props) {
   const now = new Date()
   const reading = literal ? null : interpret(text, now)
   const draft = reading?.ok ? reading.draft : null
-  const due = draft?.dueOn ? dueLabel(draft.dueOn, draft.dueTime ?? null, now, draft.remindBefore) : null
+  const due = draft?.dueOn ? dueLabel(draft.dueOn, draft.dueTime ?? null, now, draft.remindBefore, draft.repeat) : null
 
   function change(next: string) {
     latest.current = next
