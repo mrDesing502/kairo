@@ -62,7 +62,7 @@ export type AppDeps = {
   work?: WorkControl
   /** El tablero de OpenBoard; solo en la Mac. */
   board?: BoardControl
-  /** Las notificaciones del sistema; solo en la Mac. */
+  /** Las notificaciones del sistema, en la Mac y en la PC. */
   notifier?: Notifier
   /** La del ejecutor de este equipo: solo se muestra en pantalla. */
   sessionKey?: Pick<SessionKey, 'phrase'>
