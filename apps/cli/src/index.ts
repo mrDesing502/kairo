@@ -6,6 +6,7 @@ import {
   createProjectWork,
   createSessionKey,
   createSqliteStore,
+  createWindowsNotifier,
   createWorker,
   dataDir,
   findOpenboard,
@@ -128,7 +129,12 @@ async function main() {
     board = createBoardControl(bridge && bridge.pass)
   }
   // Con la hora simulada los avisos son de mentira: solo salen en la terminal.
-  const notifier = device === 'mac' && process.platform === 'darwin' && !simulation ? createMacNotifier() : undefined
+  const systemNotifier = () => {
+    if (device === 'mac' && process.platform === 'darwin') return createMacNotifier()
+    if (device === 'pc' && process.platform === 'win32') return createWindowsNotifier()
+    return undefined
+  }
+  const notifier = simulation ? undefined : systemNotifier()
   const app = createApp({
     store, local: store.local, clock, cloud, queue, google, outbox: store.outbox, sha256, device, newId: randomUUID,
     now: simulation?.now ?? (() => new Date()), baseDir: process.env.INIT_CWD, simulation,

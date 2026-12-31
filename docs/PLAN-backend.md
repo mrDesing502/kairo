@@ -14,7 +14,7 @@ Fecha: 2026-12-27 · Estado: aprobado el 2026-12-27
 
 **Relación con [PLAN.md](PLAN.md):** este plan reemplaza sus tareas 2 a 5. Las tareas 1 y 6 a 9 (dictado, apps e instaladores) quedan para la etapa de frontend.
 
-**Plan activo desde el 2026-12-30:** [PLAN-openboard.md](PLAN-openboard.md). Lo que falta aquí (carpetas sin git, 11c y tarea 12) se retoma después.
+**Plan activo desde el 2026-12-31:** [PLAN-windows.md](PLAN-windows.md); [PLAN-openboard.md](PLAN-openboard.md) queda en pausa. Lo que falta aquí (carpetas sin git, 11c y tarea 12) se retoma después.
 
 ## Qué entra y qué no
 

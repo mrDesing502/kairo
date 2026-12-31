@@ -4,6 +4,8 @@
 
 Fecha: 2026-12-30 · Estado: aprobado el 2026-12-30
 
+**En pausa desde el 2026-12-31:** sigue [PLAN-windows.md](PLAN-windows.md), con lo que se puede completar en Windows.
+
 **Objetivo:** anotar en el celular con la Mac apagada, que la tarea aparezca una sola vez en el tablero al encenderla y que los recordatorios suenen en ambos.
 
 **Arquitectura:** [OpenBoard](https://github.com/igorsyrbu/openboard) es el tablero en la Mac y Kairo sigue siendo el motor. Un puente en `packages/agent` copia los cambios entre los dos, sin usar Claude. La Mac mini (8 GB) es la computadora principal; la PC queda para proyectos personales.
