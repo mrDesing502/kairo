@@ -25,7 +25,7 @@ function timeLabel(time: string): string {
   return `${hour % 12 || 12}:${minute} ${hour < 12 ? 'a. m.' : 'p. m.'}`
 }
 
-export function dueLabel(dueOn: string | null, dueTime: string | null, now: Date): string {
+export function dueLabel(dueOn: string | null, dueTime: string | null, now: Date, remindBefore?: number | null): string {
   if (dueOn === null) return 'Sin fecha'
   const today = wallClock(now).date
   // El año solo cuando la fecha cae lejos y se podría confundir.
@@ -36,5 +36,7 @@ export function dueLabel(dueOn: string | null, dueTime: string | null, now: Date
       : dueOn === addDays(today, 1)
         ? 'Mañana'
         : `${longDate(dueOn)}${far ? ` de ${dueOn.slice(0, 4)}` : ''}`
-  return dueTime === null ? day : `${day}, ${timeLabel(dueTime)}`
+  if (dueTime === null) return day
+  const early = remindBefore ? ` · avisa ${remindBefore} min antes` : ''
+  return `${day}, ${timeLabel(dueTime)}${early}`
 }

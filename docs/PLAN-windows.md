@@ -14,9 +14,11 @@ Fecha: 2026-12-31 · Plan activo. Reúne lo que se puede construir y probar comp
 
 Salen a nombre de «Windows PowerShell»: Windows exige una aplicación registrada y Kairo aún no lo está. Solo avisa mientras Kairo esté abierto, y la PC solo avisa de lo suyo y de lo asignado a cualquiera.
 
-### Tarea 2: Avisos anticipados y posponer
+### Tarea 2: Avisos anticipados y posponer — `feature/avisos-anticipados`
 
-- [ ] «15 minutos antes», «en 10 minutos» y «mañana».
+- [x] «15 minutos antes», «en 10 minutos» y «mañana».
+
+Con aviso anticipado salen los dos: el anticipado y el de la hora. Posponer solo cambia cuándo vuelve a avisar, nunca la fecha límite, y calla los avisos anteriores a la nueva hora. «En 10 minutos» y «mañana» sin nombrar la tarea valen para el último recordatorio mostrado, que se olvida al cerrar Kairo (lo pospuesto sí se conserva). Como en la tarea 1, solo avisa con Kairo abierto; la app Android reconoce y muestra el aviso, pero todavía no lo hace sonar.
 
 ### Tarea 3: Tareas que se repiten
 

@@ -1,5 +1,6 @@
 import { startDay, type Notifier } from '@kairo/agent'
 import {
+  completeTask,
   createClock,
   createMemoryOutbox,
   createMemoryStore,
@@ -37,10 +38,10 @@ function memory() {
   }
 }
 
-type Options = { start?: string; disk?: ReturnType<typeof memory>; cloud?: Partial<Cloud>; simulated?: boolean; device?: Device; notifier?: Notifier }
+type Options = { start?: string; disk?: ReturnType<typeof memory>; cloud?: Partial<Cloud>; simulated?: boolean; device?: Device; notifier?: Notifier; day?: string }
 
-function setup({ start = '07:00:00', disk = memory(), cloud, simulated = false, device = 'pc', notifier }: Options = {}) {
-  let now = at(start)
+function setup({ start = '07:00:00', disk = memory(), cloud, simulated = false, device = 'pc', notifier, day = DAY }: Options = {}) {
+  let now = at(start, day)
   let ids = 0
   const syncs: number[] = []
   const { store, local } = disk
@@ -82,12 +83,13 @@ function setup({ start = '07:00:00', disk = memory(), cloud, simulated = false, 
   }
   const tasks = async () => (await store.list('task')) as unknown as Task[]
   const byTitle = async (title: string) => (await tasks()).find((each) => each.fields.title === title)?.fields
-  const goTo = (time: string) => (now = at(time))
+  const goTo = (time: string, on = day) => (now = at(time, on))
   /** El temporizador de 30 segundos hasta la hora dada. */
   const run = async (time: string) => {
     const messages: string[] = []
-    while (now < at(time)) {
-      now = new Date(Math.min(now.getTime() + 30_000, at(time).getTime()))
+    const target = at(time, day)
+    while (now < target) {
+      now = new Date(Math.min(now.getTime() + 30_000, target.getTime()))
       const text = await app.tick()
       if (text) messages.push(text)
     }
@@ -403,5 +405,159 @@ describe('modo de hora simulada', () => {
     expect(isLocalUrl('http://localhost:54321')).toBe(true)
     expect(isLocalUrl('https://abc.supabase.co')).toBe(false)
     expect(isLocalUrl('https://127.0.0.1.example.com')).toBe(false)
+  })
+})
+
+describe('CLI · avisos anticipados y posponer', () => {
+  const TOMORROW = '2026-12-29'
+  const ten = { dueOn: DAY, dueTime: '10:00' }
+
+  it('anticipado, en 10 minutos, la hora y mañana, sin mover la fecha', async () => {
+    const shown: { title: string; body: string }[] = []
+    const { say, byTitle, run, app, goTo } = setup({ notifier: { show: (notice) => void shown.push(notice), notices: () => [] } })
+    await app.tick()
+    const created = await say('recuérdame llamar a Ana hoy a las 10, 15 minutos antes')
+    expect(created).toContain('llamar a Ana · 2026-12-28 10:00 · avisa 15 min antes')
+    expect(await run('09:45:00')).toEqual(['Recordatorio (09:45): llamar a Ana, a las 10:00'])
+    expect(shown).toEqual([{ title: 'Recordatorio (09:45)', body: 'llamar a Ana, a las 10:00' }])
+    expect(await say('en 10 minutos')).toBe('Te aviso de nuevo a las 09:55: llamar a Ana')
+    expect(await run('09:55:00')).toEqual(['Recordatorio (09:55): llamar a Ana, a las 10:00'])
+    expect(await run('10:00:00')).toEqual(['Recordatorio (10:00): llamar a Ana'])
+    const tomorrow = await say('mañana')
+    expect(tomorrow).toContain('Te aviso de nuevo mañana a las 10:00: llamar a Ana')
+    expect(tomorrow).toContain('fecha de la tarea no cambia')
+    expect(await run('23:00:00')).toEqual([])
+    goTo('23:59:00')
+    await app.tick()
+    goTo('09:59:00', TOMORROW)
+    expect(await app.tick()).toBe('')
+    goTo('10:00:00', TOMORROW)
+    expect(await app.tick()).toBe('Recordatorio (10:00): llamar a Ana')
+    expect((await byTitle('llamar a Ana'))?.dueOn).toBe(DAY)
+  })
+
+  it('lo pospuesto sale al día siguiente y sobrevive a un reinicio', async () => {
+    const first = setup({ start: '09:59:00' })
+    await first.app.tick()
+    await first.add('banco', ten)
+    await first.run('10:00:00')
+    await first.say('recuérdamelo mañana')
+    await first.app.close()
+
+    const again = setup({ start: '10:01:00', disk: first.disk })
+    expect(await again.app.tick()).toBe('')
+    again.goTo('23:59:00')
+    await again.app.tick()
+    const next = setup({ start: '09:59:00', disk: first.disk, day: TOMORROW })
+    expect(await next.app.tick()).toBe('')
+    next.goTo('10:00:00', TOMORROW)
+    expect(await next.app.tick()).toBe('Recordatorio (10:00): banco')
+    expect((await next.byTitle('banco'))?.dueOn).toBe(DAY)
+  })
+
+  it('con varios avisos a la vez pregunta cuál', async () => {
+    const { say, add, run, app, byTitle } = setup({ start: '09:59:00' })
+    await app.tick()
+    await add('uno', ten)
+    await add('dos', ten)
+    await run('10:00:00')
+    const question = await say('en 10 minutos')
+    expect(question).toContain('¿Cuál quieres posponer?')
+    expect(question).toContain('2. dos')
+    expect(await say('2')).toBe('Te aviso de nuevo a las 10:10: dos')
+    expect((await byTitle('uno'))?.snoozedUntil).toBeUndefined()
+    expect(await run('10:10:00')).toEqual(['Recordatorio (10:10): dos'])
+    // El último grupo mostrado es ya solo «dos».
+    expect(await say('pospón 5 minutos')).toBe('Te aviso de nuevo a las 10:15: dos')
+  })
+
+  it('por nombre: una, varias o ninguna; si ya no está pendiente lo dice', async () => {
+    const { say, add, byTitle } = setup({ start: '23:55:00' })
+    await add('pagar la luz')
+    await add('pagar el agua')
+    expect(await say('pospón volar 10 minutos')).toContain('No encontré')
+    const answer = await say('pospón la luz 10 minutos')
+    // Cruza la medianoche: se dice «mañana» por la fecha real.
+    expect(answer).toContain('Te aviso de nuevo mañana a las 00:05: pagar la luz')
+    expect(answer).toContain('fecha de la tarea no cambia')
+    expect((await byTitle('pagar la luz'))?.snoozedUntil).toBe(at('00:05:00', TOMORROW).toISOString())
+    expect(await say('aplaza pagar mañana')).toContain('¿Cuál quieres posponer?')
+    await say('ya terminé pagar el agua')
+    await say('aplaza pagar 10 minutos')
+    await add('pagar gas')
+    expect(await say('aplaza pagar 10 minutos')).toContain('1.')
+  })
+
+  it('una tarea terminada entre la pregunta y la respuesta no se pospone', async () => {
+    const { say, add, tasks, store, byTitle } = setup()
+    await add('pagar la luz')
+    await add('pagar el agua')
+    await say('pospón pagar 10 minutos')
+    for (const task of await tasks()) {
+      const done = completeTask(task, createClock('mac', () => Date.now()), at('07:00:00').toISOString())
+      await store.saveLocal(done as unknown as AnyRec)
+    }
+    expect(await say('1')).toBe('Esa tarea ya no está pendiente.')
+    expect((await byTitle('pagar la luz'))?.snoozedUntil).toBeUndefined()
+  })
+
+  it('completada no avisa', async () => {
+    const { say, add, run, app } = setup()
+    await app.tick()
+    await add('banco', { dueOn: DAY, dueTime: '07:30', remindBefore: 15 })
+    await say('pospón banco 40 minutos')
+    await say('ya terminé banco')
+    expect(await run('08:00:00')).toEqual([])
+  })
+
+  it('sin recordatorio reciente: «mañana» pregunta como antes y con verbo explica cómo nombrarla', async () => {
+    const { say, tasks } = setup()
+    expect(await say('mañana')).toBe('No entendí. ¿Lo guardo como tarea? (s/n)')
+    await say('n')
+    expect(await say('en 10 minutos')).toBe('No entendí. ¿Lo guardo como tarea? (s/n)')
+    await say('n')
+    for (const line of ['pospónlo 10 minutos', 'recuérdame mañana']) {
+      expect(await say(line)).toContain('pospón pagar la luz 10 minutos')
+    }
+    expect(await tasks()).toEqual([])
+  })
+
+  it('«avísame antes» guarda el aviso solo en tareas con hora', async () => {
+    const { say, add, byTitle, run, app } = setup({ start: '09:00:00' })
+    await app.tick()
+    await add('banco', ten)
+    await add('correos', { dueOn: DAY })
+    await add('tarde', { dueOn: DAY, dueTime: '09:05' })
+    expect(await say('avísame 15 minutos antes')).toContain('avísame 15 minutos antes de')
+    expect(await say('avísame 15 minutos antes de correos')).toContain('no tiene hora')
+    expect((await byTitle('correos'))?.remindBefore).toBeUndefined()
+    expect(await say('avísame 15 minutos antes de tarde')).toContain('ya pasó')
+    const answer = await say('avísame 15 minutos antes del banco')
+    expect(answer).toContain('15 min antes')
+    expect(answer).not.toContain('ya pasó')
+    expect((await byTitle('banco'))?.remindBefore).toBe(15)
+    expect(await run('09:45:00')).toEqual(['Recordatorio (09:05): tarde', 'Recordatorio (09:45): banco, a las 10:00'])
+  })
+
+  it('«avísame antes» con varias pregunta cuál', async () => {
+    const { say, add, byTitle } = setup()
+    await add('llamar a Ana', ten)
+    await add('llamar a Luis', ten)
+    expect(await say('avísame una hora antes de llamar')).toContain('¿De cuál')
+    await say('2')
+    expect((await byTitle('llamar a Luis'))?.remindBefore).toBe(60)
+  })
+
+  it('el aviso anticipado dice si la tarea es mañana', async () => {
+    const { add, app, run } = setup({ start: '23:00:00' })
+    await app.tick()
+    await add('vuelo', { dueOn: TOMORROW, dueTime: '00:10', remindBefore: 20 })
+    expect(await run('23:50:00')).toEqual(['Recordatorio (23:50): vuelo, mañana a las 00:10'])
+  })
+
+  it('la ayuda explica los avisos', async () => {
+    const help = await setup().say('/ayuda')
+    expect(help).toContain('minutos antes')
+    expect(help).toContain('pospón')
   })
 })

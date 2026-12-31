@@ -163,3 +163,21 @@ describe('revisión: status y doneAt en editTask', () => {
     expect(editTask(done, { status: 'hecha', doneAt: DONE, notes: 'n' }, clockAt(3000)).fields.notes).toBe('n')
   })
 })
+
+describe('aviso anticipado y posponer', () => {
+  it('son opcionales y admiten vaciarse', () => {
+    const task = make({ title: 'Llamar', remindBefore: 15 })
+    expect(task.fields.remindBefore).toBe(15)
+    const snoozed = editTask(task, { snoozedUntil: DONE, remindBefore: null }, clockAt(2000))
+    expect(taskSchema.parse(snoozed).fields).toMatchObject({ snoozedUntil: DONE, remindBefore: null })
+  })
+
+  it.each<[string, Partial<TaskFields>]>([
+    ['aviso de 0', { remindBefore: 0 }],
+    ['aviso de más de un día', { remindBefore: 1441 }],
+    ['aviso con decimales', { remindBefore: 1.5 }],
+    ['pospuesto sin milisegundos', { snoozedUntil: '2026-12-27T18:00:00Z' }],
+  ])('rechaza %s', (_name, fields) => {
+    expect(() => make({ title: 'Llamar', ...fields })).toThrow()
+  })
+})

@@ -1,9 +1,12 @@
 import { readOutput, type GoogleDeps, type History, type LocalState, type Notifier, type SessionKey } from '@kairo/agent'
 import {
+  addDays,
   completeTask,
   createTask,
+  dueInstant,
   editTask,
   findTasks,
+  isOpen,
   nextTask,
   parseCommand,
   rankTasks,
@@ -12,6 +15,8 @@ import {
   wallClock,
   type AnyRec,
   type Clock,
+  type Command,
+  type Delay,
   type Device,
   type OrderQueue,
   type Outbox,
@@ -73,7 +78,12 @@ export type AppDeps = {
 /** `hidden`: la siguiente línea no debe verse al escribirla. */
 export type Reply = { text: string; hidden?: boolean; exit?: boolean }
 
-type Action = 'completar' | 'archivar'
+type Action = 'completar' | 'archivar' | { posponer: Delay } | { avisar: number }
+
+const whichQuestion = (action: Action) => {
+  if (typeof action === 'string') return `¿Cuál quieres ${action}?`
+  return 'posponer' in action ? '¿Cuál quieres posponer?' : '¿De cuál quieres que te avise antes?'
+}
 
 /** La pregunta que espera respuesta. */
 type Question =
@@ -92,6 +102,8 @@ const HELP = `Escribe lo que necesites, por ejemplo:
   ya terminé pagar la luz
   pausa el enfoque · termina el enfoque · reanuda el enfoque · día libre
   dame 5 minutos · necesito YouTube para <motivo>
+  recuérdame llamar a Ana mañana a las 3, 15 minutos antes · avísame 10 minutos antes de llamar a Ana
+  pospón llamar a Ana 10 minutos · tras un recordatorio: en 10 minutos · mañana
 Comandos: /entrar /sync /estado /lista /archivar <texto> /ayuda /salir
 Horario: /horario [25/5|50/10] · /enfoque [aceptar]
 Rutina: /iniciar-dia · /prioridades · /cierre
@@ -279,7 +291,10 @@ export function createApp(deps: AppDeps) {
 
   async function apply(action: Action, id: string): Promise<string> {
     const task = (await loadTasks()).tasks.find((each) => each.id === id)
-    if (!task || task.fields.status === 'hecha' || task.fields.status === 'archivada') return 'Esa tarea ya no está pendiente.'
+    if (!task || !isOpen(task)) return 'Esa tarea ya no está pendiente.'
+    if (typeof action !== 'string') {
+      return 'posponer' in action ? snooze(task, action.posponer) : remindEarly(task, action.avisar)
+    }
     await save(
       action === 'completar'
         ? completeTask(task, clock, now().toISOString())
@@ -291,12 +306,62 @@ export function createApp(deps: AppDeps) {
   async function choose(action: Action, query: string): Promise<string> {
     const { tasks, warning } = await loadTasks()
     const matches = findTasks(tasks, query)
+    if (matches.length === 0) return `No encontré ninguna tarea con «${query}».${warning}`
+    return pick(action, matches, warning)
+  }
+
+  /** Con una sola, actúa; con varias, pregunta cuál. */
+  async function pick(action: Action, matches: Task[], warning: string): Promise<string> {
     const [first] = matches
-    if (!first) return `No encontré ninguna tarea con «${query}».${warning}`
-    if (matches.length === 1) return `${await apply(action, first.id)}${warning}`
+    if (first && matches.length === 1) return `${await apply(action, first.id)}${warning}`
     question = { kind: 'cual', action, ids: matches.map((task) => task.id) }
     const options = matches.map((task, index) => `  ${index + 1}. ${describeTask(task)}`).join('\n')
-    return `¿Cuál quieres ${action}? Escribe el número.\n${options}${warning}`
+    return `${whichQuestion(action)} Escribe el número.\n${options}${warning}`
+  }
+
+  /** La fecha de la tarea no se toca: solo cuándo vuelve a avisar. */
+  async function snooze(task: Task, delay: Delay): Promise<string> {
+    const moment = now()
+    const [hours = 0, minutes = 0] = (task.fields.dueTime ?? wallClock(moment).time).split(':').map(Number)
+    const until = new Date(
+      delay === 'manana'
+        ? startOfDay(addDays(today(), 1)) + (hours * 60 + minutes) * 60_000
+        : moment.getTime() + delay.minutes * 60_000,
+    )
+    await save(editTask(task, { snoozedUntil: until.toISOString() }, clock))
+    const { date, time } = wallClock(until)
+    const tomorrow = date !== today()
+    const unchanged = tomorrow ? '\nLa fecha de la tarea no cambia.' : ''
+    return `Te aviso de nuevo ${tomorrow ? 'mañana ' : ''}a las ${time}: ${task.fields.title}${unchanged}`
+  }
+
+  async function remindEarly(task: Task, minutes: number): Promise<string> {
+    const { title, dueOn, dueTime, snoozedUntil } = task.fields
+    const due = dueInstant(task.fields)
+    if (due === null) return `«${title}» no tiene hora: no puedo avisarte antes.`
+    await save(editTask(task, { remindBefore: minutes }, clock))
+    const early = due - minutes * 60_000
+    let note = ''
+    if (due <= now().getTime()) note = '\nEsa hora ya pasó.'
+    else if (early <= now().getTime()) note = `\nLa hora del aviso anticipado ya pasó: queda el de las ${dueTime}.`
+    else if (snoozedUntil && early <= Date.parse(snoozedUntil)) note = '\nEse aviso no saldrá: la pospusiste para después.'
+    return `Te aviso ${minutes} min antes: ${title} (${dueOn} ${dueTime})${note}`
+  }
+
+  /** Sin nombrar la tarea, se pospone lo último que se recordó. */
+  async function postpone({ delay, query, bare }: Extract<Command, { kind: 'posponer' }>, line: string): Promise<string> {
+    if (query !== '') return choose({ posponer: delay }, query)
+    const { tasks, warning } = await loadTasks()
+    const recent = routine.reminded().flatMap((id) => tasks.find((task) => task.id === id && isOpen(task)) ?? [])
+    if (recent.length > 0) return pick({ posponer: delay }, recent, warning)
+    if (bare) return unknown(line)
+    return 'No hay un recordatorio reciente. Dime cuál, por ejemplo: pospón pagar la luz 10 minutos'
+  }
+
+  function unknown(line: string): string {
+    if (line.length > 200) return 'Es demasiado largo para una tarea (máximo 200 caracteres).'
+    question = { kind: 'guardar', title: line }
+    return 'No entendí. ¿Lo guardo como tarea? (s/n)'
   }
 
   async function list(scope: 'hoy' | 'todas'): Promise<string> {
@@ -446,10 +511,15 @@ export function createApp(deps: AppDeps) {
         return focus.act(parsed.action)
       case 'permiso':
         return focus.permit(parsed)
+      case 'avisar':
+        if (parsed.query === '') {
+          return `Di de cuál, por ejemplo: avísame ${parsed.minutes} minutos antes de pagar la luz`
+        }
+        return choose({ avisar: parsed.minutes }, parsed.query)
+      case 'posponer':
+        return postpone(parsed, line)
       case 'desconocido':
-        if (line.length > 200) return 'Es demasiado largo para una tarea (máximo 200 caracteres).'
-        question = { kind: 'guardar', title: line }
-        return 'No entendí. ¿Lo guardo como tarea? (s/n)'
+        return unknown(line)
     }
   }
 

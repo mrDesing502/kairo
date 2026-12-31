@@ -4,6 +4,7 @@ import {
   addDays,
   buildClosing,
   dismissSuggestion,
+  dueInstant,
   dueReminders,
   editTask,
   focusLogSchema,
@@ -91,6 +92,16 @@ function closingText(day: string, { done, pending, movedToTomorrow, focusMinutes
   ]
 }
 
+/** «, a las 10:00» cuando la tarea vence después del aviso. */
+function dueSuffix(task: Task, at: string): string {
+  const due = dueInstant(task.fields)
+  if (due === null || due <= Date.parse(at)) return ''
+  const { date, time } = wallClock(new Date(due))
+  const noticed = wallClock(new Date(at)).date
+  if (date === noticed) return `, a las ${time}`
+  return date === addDays(noticed, 1) ? `, mañana a las ${time}` : `, el ${date} a las ${time}`
+}
+
 /** El texto de un plan y el nombre del proyecto según su carpeta, o `null` si no se puede leer. */
 function readPlan(path: string): { markdown: string; folder: string } | null {
   try {
@@ -107,6 +118,8 @@ function readPlan(path: string): { markdown: string; folder: string } | null {
 export function createRoutineCommands({ store, local, clock, device, now, sha256, cloud, google, baseDir, syncLater, notifier }: Deps) {
   /** Los ids de la última lista de sugerencias mostrada: a ellos se refieren los números. */
   let shown: string[] = []
+  /** Las tareas del último grupo de recordatorios: a ellas se refiere «en 10 minutos». */
+  let reminded: string[] = []
 
   const today = () => wallClock(now()).date
   const loadTasks = async (): Promise<Task[]> =>
@@ -235,10 +248,15 @@ export function createRoutineCommands({ store, local, clock, device, now, sha256
       if (!window) return []
       const tasks = await loadTasks()
       await local.set(REMINDERS_CHECKED, window.to.toISOString())
-      const due = dueReminders(tasks, window.from, window.to, device).map(({ taskId, at }) => ({
-        title: `Recordatorio (${wallClock(new Date(at)).time})`,
-        body: tasks.find((task) => task.id === taskId)?.fields.title ?? '',
-      }))
+      const found = dueReminders(tasks, window.from, window.to, device)
+      if (found.length > 0) reminded = found.map(({ taskId }) => taskId)
+      const due = found.map(({ taskId, at }) => {
+        const task = tasks.find((each) => each.id === taskId)
+        return {
+          title: `Recordatorio (${wallClock(new Date(at)).time})`,
+          body: task ? `${task.fields.title}${dueSuffix(task, at)}` : '',
+        }
+      })
       const [first] = due
       // Una sola por vez: al abrir Kairo tarde pueden juntarse muchos.
       if (first) {
@@ -248,6 +266,8 @@ export function createRoutineCommands({ store, local, clock, device, now, sha256
       }
       return due.map(({ title, body }) => `${title}: ${body}`)
     },
+
+    reminded: (): readonly string[] => reminded,
 
     /** Si hoy ya se inició el día en este equipo. */
     started: async (day: string) => (await local.get(DAY_STARTED)) === day,

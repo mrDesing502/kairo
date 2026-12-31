@@ -21,6 +21,17 @@ describe('anotar', () => {
     expect(taskSchema.parse(task).fields).toMatchObject({ title: 'Comprar café', source: 'texto', dueOn: null })
   })
 
+  it('guarda el aviso anticipado, y sin fecha reconocida tampoco hay aviso', async () => {
+    const { store, add } = setup()
+    const text = 'Llamar a Carlos mañana a las 3, 15 minutos antes'
+    await add(text, false)
+    await add(text, true)
+    const [first, second] = (await store.pending(10)).map((record) => taskSchema.parse(record).fields)
+    expect(first).toMatchObject({ title: 'Llamar a Carlos', dueTime: '15:00', remindBefore: 15 })
+    expect(second).toMatchObject({ title: text, dueTime: null })
+    expect(second).not.toHaveProperty('remindBefore')
+  })
+
   it('el doble toque no crea dos', async () => {
     const { store, add } = setup()
     const results = await Promise.all([add('Comprar café', false), add('Comprar café', false)])
