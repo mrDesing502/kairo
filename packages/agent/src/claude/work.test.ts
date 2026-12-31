@@ -11,6 +11,7 @@ import type { Job, Outcome } from '../worker/worker.js'
 import type { HistoryEntry } from '../store/history.js'
 import { commandProof, deriveCommandKey, rememberYes, saveCommandKey } from '../project/command-approval.js'
 import { rememberProposal } from '../project/proposals.js'
+import { rememberRequest } from '../project/requests.js'
 import { createSessionKey, deriveSessionKey, sessionProof, type SessionKey } from '../project/session-key.js'
 import type { ClaudeOptions, ClaudeResult } from './runner.js'
 import { createProjectWork } from './work.js'
@@ -60,6 +61,7 @@ beforeEach(() => {
   configure(false)
   values = new Map([['carpetas', JSON.stringify([projects])]])
   history = []
+  asked.clear()
 })
 afterEach(() => rmSync(base, { recursive: true, force: true, maxRetries: 5 }))
 
@@ -156,9 +158,35 @@ const copies = () => {
 }
 
 const work = (run: (opts: ClaudeOptions) => Promise<ClaudeResult>, sessionKey?: SessionKey) =>
-  createProjectWork({
+  requested(createProjectWork({
     local, sha256, dataFolder: join(base, 'datos'), history: { add: (entry) => void history.push(entry) }, run, tempDir: temp, gitEnv,
     sessionKey,
+  }))
+
+const asked = new Set<string>()
+/** La persona vuelve a pedir lo mismo: cada petición vale para una sola preparación. */
+const askAgain = () => asked.clear()
+async function askOnce(order: Order) {
+  const key = JSON.stringify([order.id, order.project, order.request])
+  if (asked.has(key)) return
+  asked.add(key)
+  await rememberRequest(local, order, sha256)
+}
+
+/** Como si cada orden se hubiera pedido en este equipo, que es como llega de la CLI. */
+const requested = (real: ReturnType<typeof createProjectWork>): ReturnType<typeof createProjectWork> => ({
+  ...real,
+  async execute(job) {
+    await askOnce(job.order)
+    return real.execute(job)
+  },
+})
+
+/** El ejecutor sin ninguna anotación previa: lo que llega solo de la nube. */
+const bare = (run: (opts: ClaudeOptions) => Promise<ClaudeResult>, extraEnv: Record<string, string> = {}) =>
+  createProjectWork({
+    local, sha256, dataFolder: join(base, 'datos'), history: { add: (entry) => void history.push(entry) }, run, tempDir: temp,
+    gitEnv: { ...gitEnv, ...extraEnv },
   })
 
 /** El «sí» dado en este equipo, como lo anota `/aprobar`. */
@@ -269,6 +297,7 @@ describe('pedir: copia, Claude y diff', () => {
     mkdirSync(project, { recursive: true })
     expect(failed((await propose(() => {})).outcome)).toMatch(/git/)
     git(project, 'init', '-q')
+    askAgain()
     expect(failed((await propose(() => {})).outcome)).toMatch(/commit/)
     mkdirSync(join(project, 'dentro'))
     values.set('carpetas', JSON.stringify([project]))
@@ -296,6 +325,7 @@ describe('pedir: copia, Claude y diff', () => {
     put(project, '.gitattributes', '*.dat filter=raro\n')
     git(project, 'add', '-A')
     git(project, 'commit', '-q', '-m', 'atributos')
+    askAgain()
     expect(failed((await propose((hands) => void hands.write('x.dat', 'x\n'))).outcome)).toMatch(/filtro/)
     // 250 escrituras con sus comprobaciones pasan de los 5 s por defecto.
   }, 30_000)
@@ -666,6 +696,7 @@ describe('filtros del repositorio', () => {
     expect(existsSync(mark)).toBe(false)
     expect(failed(applied)).toMatch(/filtro/)
     const claude = fakeClaude((hands) => void hands.write('a.txt', 'c\n'))
+    askAgain()
     expect(failed(await work(claude.run).execute(job().value))).toMatch(/filtro/)
     expect(claude.seen).toEqual([])
     expect(existsSync(mark)).toBe(false)
@@ -725,6 +756,82 @@ describe('datos de git en otro sitio', () => {
     git(projects, 'clone', '-q', '--depth', '1', `file://${origin.replaceAll('\\', '/').replace(/^(?!\/)/, '/')}`, 'corto')
     const second = await propose((hands) => void hands.write('a.txt', 'b\n'), { project: 'corto' })
     expect(second.outcome).toEqual({ kind: 'espera_aprobacion' })
+  })
+})
+
+describe('solo lo que se pidió en este equipo', () => {
+  const NOT_HERE = 'Esta orden no se pidió en este equipo: no leí nada.'
+
+  async function notRead(patch: Partial<Order>) {
+    const claude = fakeClaude((hands) => void hands.write('a.txt', 'b\n'))
+    const trace = join(base, 'traza-git')
+    const attempt = job([], patch)
+    const outcome = await bare(claude.run, { GIT_TRACE: trace.replaceAll('\\', '/') }).execute(attempt.value)
+    expect(failed(outcome)).toBe(NOT_HERE)
+    expect(claude.seen).toEqual([])
+    expect(attempt.asked).toEqual([])
+    // Ni un proceso de git.
+    expect(existsSync(trace)).toBe(false)
+  }
+
+  it.each(['cambia el saludo', '/commit feat: x', '/push', '/ejecutar node a.js'])('«%s» sin anotar no lee nada', async (request) => {
+    createRepo({ 'a.txt': 'a\n' })
+    put(project, 'sin-guardar.txt', 'privado\n')
+    await notRead({ request })
+  })
+
+  it('responde igual exista o no el proyecto, o sin carpetas aprobadas', async () => {
+    createRepo({ 'a.txt': 'a\n' })
+    await notRead({ project: 'no-existe' })
+    await notRead({ project: null })
+    values.set('carpetas', '[]')
+    await notRead({})
+  })
+})
+
+describe('cada petición vale para una sola preparación', () => {
+  const SPENT = 'Esta orden ya se preparó una vez: no leí nada. Pídela otra vez.'
+  const edit = () => fakeClaude((hands) => void hands.write('a.txt', 'b\n'))
+
+  async function spent() {
+    const claude = edit()
+    const trace = join(base, 'traza-git')
+    const again = job([{ ...approved({}), status: 'usada' }])
+    const outcome = await bare(claude.run, { GIT_TRACE: trace.replaceAll('\\', '/') }).execute(again.value)
+    expect(failed(outcome)).toBe(SPENT)
+    expect(claude.seen).toEqual([])
+    expect(again.asked).toEqual([])
+    expect(existsSync(trace)).toBe(false)
+  }
+
+  beforeEach(async () => {
+    createRepo({ 'a.txt': 'a\n' })
+    await rememberRequest(local, order(), sha256)
+  })
+
+  it('tras proponer, una orden otra vez en cola se niega sin leer', async () => {
+    expect(await bare(edit().run).execute(job().value)).toEqual({ kind: 'espera_aprobacion' })
+    await spent()
+  })
+
+  it('tampoco se repite la que terminó sin pedir permiso', async () => {
+    expect(await bare(fakeClaude(() => {}).run).execute(job().value)).toMatchObject({ status: 'hecha' })
+    await spent()
+  })
+
+  it('si falla al pedir el permiso, queda gastada y lo dice', async () => {
+    const lost = job()
+    lost.value.requestApproval = async () => {
+      throw new Error('sin conexión')
+    }
+    await expect(bare(edit().run).execute(lost.value)).rejects.toThrow('sin conexión')
+    await spent()
+  })
+
+  it('con Claude en su límite no subió nada: se puede reintentar', async () => {
+    const limit = fakeClaude(() => {}, { ok: false, reason: 'limite', detail: 'l' })
+    expect(await bare(limit.run).execute(job().value)).toMatchObject({ kind: 'reintentar' })
+    expect(await bare(edit().run).execute(job().value)).toEqual({ kind: 'espera_aprobacion' })
   })
 })
 

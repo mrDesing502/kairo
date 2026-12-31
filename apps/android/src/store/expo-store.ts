@@ -1,4 +1,4 @@
-import { KINDS, maxStamp, mergeRecord, recordKey, canonical, type AnyRec, type Store } from '@kairo/core'
+import { KINDS, maxStamp, mergeStored, recordKey, canonical, type AnyRec, type Store } from '@kairo/core'
 import { z } from 'zod'
 import { createSerial } from '../serial'
 
@@ -93,6 +93,9 @@ export async function createExpoStore(db: Db): Promise<ExpoStore> {
   const setMeta = (key: string, value: string) =>
     run('INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value', key, value)
   const readCursor = async () => z.coerce.number().int().min(0).catch(0).parse((await meta('cursor')) ?? 0)
+  const serverTime = async () => z.coerce.number().int().min(0).catch(0).parse((await meta('serverTime')) ?? 0)
+  // La hora con la que se juzga si un sello está adelantado.
+  const now = async () => Math.max(Date.now(), await serverTime())
   const unread = async (): Promise<unknown[]> =>
     (await rows('SELECT json FROM unread ORDER BY rowid'))
       .map((row) => parseJson(column(row, 'json')))
@@ -103,7 +106,7 @@ export async function createExpoStore(db: Db): Promise<ExpoStore> {
     const key = toJson([record.kind, record.id])
     const row = await select(key)
     const current = row ? decode(column(row, 'json')) : null
-    const merged = current ? mergeRecord(current, record) : record
+    const merged = current ? mergeStored(current, record, await now()) : record
     await run(
       `INSERT INTO records (key, kind, json, state) VALUES (?, ?, ?, ?)
        ON CONFLICT (key) DO UPDATE SET json = excluded.json, state = excluded.state`,
@@ -163,7 +166,12 @@ export async function createExpoStore(db: Db): Promise<ExpoStore> {
       })),
     cursor: () => serial(readCursor),
     lastStamp: () =>
-      serial(async () => maxStamp([...(await records('SELECT json FROM records')), ...(await unread())])),
+      serial(async () =>
+        maxStamp([...(await records('SELECT json FROM records')), ...(await unread())], await now()),
+      ),
+    serverTime: () => serial(serverTime),
+    seeServerTime: (ms) =>
+      serial(() => transaction(async () => void (await setMeta('serverTime', String(Math.max(await serverTime(), ms)))))),
     bindAccount: (url, userId) =>
       serial(() =>
         transaction(async () => {

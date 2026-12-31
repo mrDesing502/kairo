@@ -17,6 +17,8 @@ function createServer() {
   let seq = 0
   const put = (key: string, record: unknown) => rows.set(key, { record, seq: ++seq })
   const remote: Remote = {
+    // Sin hora: las pruebas usan relojes pequeños de mentira.
+    now: async () => 0,
     async push(records) {
       pushes.push(records)
       for (const incoming of records) {
@@ -54,6 +56,7 @@ function device(name: string, remote: Remote, start = 1000, store: Store = creat
 }
 
 const fail = (reason: RemoteErrorReason): Remote => ({
+  now: () => Promise.reject(new RemoteError(reason)),
   push: () => Promise.reject(new RemoteError(reason)),
   pull: () => Promise.reject(new RemoteError(reason)),
 })
@@ -293,5 +296,144 @@ describe('createSync', () => {
     await first
     expect(server.pushes).toHaveLength(1)
     expect(pc.sync.syncNow()).not.toBe(first)
+  })
+})
+
+describe('sellos con fecha adelantada', () => {
+  const HOUR = 3_600_000
+
+  /** Un equipo con la hora movida `skew` respecto a la real; se puede corregir. */
+  function skewed(name: string, remote: Remote, skew = 0, store: Store = createMemoryStore()) {
+    const hours = { skew }
+    const clock = createClock(name, () => Date.now() + hours.skew)
+    const sync = createSync(store, remote, clock)
+    const add = async (id: string) => {
+      const record: AnyRec = createRecord('task', id, { title: id }, clock, CREATED)
+      await store.saveLocal(record)
+      return record
+    }
+    return { store, clock, sync, add, hours }
+  }
+
+  /** Como `push_records`: nada a más de 24 h de la hora del servidor. */
+  function strict() {
+    const server = createServer()
+    const push: Remote['push'] = async (records) => {
+      const limit = String(Date.now() + 24 * HOUR).padStart(15, '0')
+      const ahead = records.some((record) => Object.values(record.stamps).some((stamp) => stamp.slice(0, 15) > limit))
+      if (ahead) throw new RemoteError('reloj')
+      await server.remote.push(records)
+    }
+    return { ...server, remote: { ...server.remote, push, now: async () => Date.now() } }
+  }
+
+  it('lo descargado del futuro se aparta sin mover el reloj y se recupera cuando deja de serlo', async () => {
+    const server = createServer()
+    const stamp = '999999999999999-999999-x'
+    const bad = { kind: 'task', id: 'mala', createdAt: CREATED, fields: { title: 'mala' }, stamps: { title: stamp } }
+    server.put('task/mala', bad)
+    const later = await skewed('mac', server.remote, 25 * HOUR).add('luego')
+    server.put('task/luego', later)
+    const pc = skewed('pc', server.remote)
+    expect(await pc.sync.syncNow()).toBe('al_dia')
+    expect(await pc.store.list('task')).toEqual([])
+    expect((await pc.store.aside()).remote).toEqual([bad, later])
+    expect(() => pc.clock.tick()).not.toThrow()
+    expect(pc.clock.last() < String(later.stamps.title)).toBe(true)
+
+    pc.hours.skew = 2 * HOUR
+    await pc.sync.syncNow()
+    expect(await pc.store.list('task')).toEqual([later])
+    expect((await pc.store.aside()).remote).toEqual([bad])
+  })
+
+  it('el rechazo por hora adelantada no aparta nada', async () => {
+    const server = strict()
+    const pc = skewed('pc', server.remote, 48 * HOUR)
+    await pc.add('a')
+    await pc.add('b')
+    expect(await pc.sync.syncNow()).toBe('reloj')
+    expect(await pc.store.pending(10)).toHaveLength(2)
+    expect((await pc.store.aside()).local).toEqual([])
+  })
+
+  it('al corregir la hora, lo pendiente se vuelve a sellar y se envía', async () => {
+    const server = strict()
+    const pc = skewed('pc', server.remote, 48 * HOUR)
+    await pc.add('a')
+    await pc.sync.syncNow()
+    pc.hours.skew = 0
+    expect(await pc.sync.syncNow()).toBe('al_dia')
+    expect(await pc.store.pending(10)).toEqual([])
+    const sent = server.rows.get('task/a')?.record as AnyRec
+    expect(sent.fields).toEqual({ title: 'a' })
+    expect(String(sent.stamps.title) <= pc.clock.last()).toBe(true)
+    expect(Number(String(sent.stamps.title).slice(0, 15))).toBeLessThanOrEqual(Date.now())
+  })
+
+  it('sin la hora del servidor no resella ni envía', async () => {
+    const server = strict()
+    const pc = skewed('pc', { ...server.remote, now: () => Promise.reject(new RemoteError('sin_conexion')) })
+    pc.hours.skew = 48 * HOUR
+    const record = await pc.add('a')
+    pc.hours.skew = 0
+    expect(await pc.sync.syncNow()).toBe('sin_conexion')
+    expect(await pc.store.pending(10)).toEqual([record])
+  })
+
+  it('resella con un solo sello y no pisa una edición hecha mientras tanto', async () => {
+    const server = strict()
+    const memory = createMemoryStore()
+    let during: (() => Promise<void>) | null = null
+    const store: Store = {
+      ...memory,
+      async saveLocal(record) {
+        await memory.saveLocal(record)
+        const edit = during
+        during = null
+        await edit?.()
+      },
+    }
+    const pc = skewed('pc', server.remote, 48 * HOUR, store)
+    await pc.add('a')
+    const b = await pc.add('b')
+    pc.hours.skew = 0
+    during = () => memory.saveLocal(editRecord(b, { title: 'editada' }, pc.clock))
+    await pc.sync.syncNow()
+    expect((server.rows.get('task/b')?.record as AnyRec).fields.title).toBe('editada')
+    const c = await pc.add('c')
+    expect(c.stamps.title).toBeDefined()
+  })
+
+  it('con la nube llena sigue descargando y enviando órdenes, sin apartar nada', async () => {
+    const server = createServer()
+    server.put('task/ajena', await device('mac', server.remote).add('ajena'))
+    let flushed = 0
+    const store = createMemoryStore()
+    const clock = createClock('pc', () => 1000)
+    const push = () => Promise.reject(new RemoteError('lleno'))
+    const sync = createSync(store, { ...server.remote, push }, clock, async () => void (flushed += 1))
+    await store.saveLocal(createRecord('task', 'mia', { title: 'mía' }, clock, CREATED))
+    expect(await sync.syncNow()).toBe('lleno')
+    expect((await store.list('task')).map((record) => record.id).sort()).toEqual(['ajena', 'mia'])
+    expect(flushed).toBe(1)
+    expect(await store.pending(10)).toHaveLength(1)
+    expect((await store.aside()).local).toEqual([])
+  })
+
+  it('un envío de más de 2 MB se parte, y solo se aparta el registro demasiado grande', async () => {
+    const server = createServer()
+    const bytes = (value: unknown) => JSON.stringify(value).length
+    const push: Remote['push'] = async (records) => {
+      const tooBig = bytes(records) > 2_097_152 || records.some((record) => bytes(record) > 262_144)
+      if (tooBig) throw new RemoteError('invalido')
+      await server.remote.push(records)
+    }
+    const pc = device('pc', { ...server.remote, push })
+    for (let n = 0; n < 40; n += 1) await pc.add(`n${n}`, { notes: 'x'.repeat(100_000) })
+    await pc.add('enorme', { notes: 'x'.repeat(300_000) })
+    expect(await pc.sync.syncNow()).toBe('al_dia')
+    expect(server.rows.size).toBe(40)
+    expect((await pc.store.aside()).local.map((record) => record.id)).toEqual(['enorme'])
   })
 })

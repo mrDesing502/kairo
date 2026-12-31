@@ -29,7 +29,24 @@ Se entienden «cada día», «todos los días», «cada semana», «todas las se
 
 ### Tarea 4: Revisión de seguridad
 
-- [ ] Sesión, permisos de Supabase (con la base local), aprobaciones, rutas y n8n.
+- [x] Sesión, permisos de Supabase (con la base local), aprobaciones, rutas y n8n.
+
+Corregidos en `fix/revision-seguridad` y probados en local (Windows):
+
+1. Alta: una orden «trabajo» solo se prepara si se pidió en ese equipo. Límites: lo pedido como teléfono (ejecuta la Mac) y lo que ya estaba en cola antes de este cambio se niega y hay que pedirlo otra vez; se recuerdan las últimas 200. Cada petición vale para una sola preparación: si se corta al pedir el permiso hay que pedirlo de nuevo, y el «sí» de `/confirmar` solo la libera en el equipo que la pidió. Dos equipos con el mismo `--equipo` comparten cola: si la reclama el que no la pidió, termina `fallida`.
+2. Media: un sello a más de 24 h en el futuro ya no bloquea el reloj; el servidor lo rechaza, el equipo lo aparta y la app pide corregir la hora. Con el reloj atrasado se usa la mayor hora vista del servidor. Límites: sin red, un equipo atrasado sella con la última hora vista y pierde frente a cambios posteriores de otros; antes de la primera sincronización con esta versión no hay hora vista.
+3. Media: topes de 256 KB por registro (las notas de una tarea no tienen límite propio), 2 MB por envío, 100 000 registros, 20 000 órdenes, 20 000 aprobaciones, días de hoy ± 1 y registro de cuentas cerrado. Límites: el tope de bytes por usuario sigue siendo alto; al llegar al de registros lo nuevo no sube (se ve «La nube está llena») pero se sigue descargando y enviando órdenes; el cierre del registro hay que ponerlo también en el proyecto de la nube y, en local, se aplica al reiniciar Supabase.
+4. Baja: más nombres de archivos con secretos protegidos (`.pypirc`, `.docker`, `.kube`, `*.env`, `*credentials.json`, `client_secret*.json`, cuentas de servicio y de Firebase, `.p8`, `.jks`, `.keystore`).
+
+Pendiente:
+
+5. Cerrar sesión en todos los equipos y guía de teléfono robado.
+6. Permisos 0700/0600 de la base local en la Mac.
+7. Saltar en el puente de OpenBoard un enlace con `outside_id` de más de 200 caracteres (`bridge.ts`).
+8. Con la nube llena (100 000 registros), un registro nuevo frena también los cambios de los que ya existen: siguen pendientes en el equipo, pero no suben. Partir el lote y dejar pendiente solo el nuevo (`sync.ts`).
+9. Guardar la última hora del servidor en vez de la mayor: si el servidor diera una vez una hora muy adelantada, el equipo pediría corregir la suya hasta esa fecha.
+- Al crear la nube, aplicar las migraciones antes de abrir las apps: sin `server_now()` no sincronizan.
+- Repetir `npm audit` antes del APK.
 
 ## Fase 2: Planificador y agentes propios
 

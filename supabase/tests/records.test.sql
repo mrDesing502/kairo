@@ -65,7 +65,9 @@ select functions_are('public', array['push_records', 'pull_records',
   'create_order', 'claim_order', 'confirm_order', 'cancel_order', 'renew_order', 'request_approval',
   'resolve_approval', 'use_approval', 'finish_order', 'release_order', 'requeue_expired',
   -- Rutina diaria (daily.test.sql).
-  'claim_daily'], 'no hay funciones auxiliares expuestas');
+  'claim_daily',
+  -- La hora con la que los equipos comprueban su reloj (limits.test.sql).
+  'server_now'], 'no hay funciones auxiliares expuestas');
 
 -- anon no puede ejecutar nada
 set local role anon;

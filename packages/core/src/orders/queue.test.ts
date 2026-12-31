@@ -62,7 +62,7 @@ describe('bandeja', () => {
 })
 
 describe('createSync con bandeja', () => {
-  const empty: Remote = { push: async () => {}, pull: async (after) => ({ records: [], cursor: after }) }
+  const empty: Remote = { now: async () => 0, push: async () => {}, pull: async (after) => ({ records: [], cursor: after }) }
   const clock = () => createClock('pc', () => 1000)
 
   it('envía las órdenes en syncNow', async () => {

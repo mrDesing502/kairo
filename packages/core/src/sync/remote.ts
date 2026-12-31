@@ -1,12 +1,14 @@
 import type { AnyRec } from '../record/record.js'
 
 export interface Remote {
+  /** La hora del servidor, en ms. */
+  now(): Promise<number>
   push(recs: AnyRec[]): Promise<void>
   /** Las filas llegan sin validar: una rara no debe tumbar la página. */
   pull(after: number): Promise<{ records: unknown[]; cursor: number }>
 }
 
-export type RemoteErrorReason = 'sin_conexion' | 'sin_sesion' | 'pausado' | 'invalido' | 'otro'
+export type RemoteErrorReason = 'sin_conexion' | 'sin_sesion' | 'pausado' | 'reloj' | 'lleno' | 'invalido' | 'otro'
 
 export class RemoteError extends Error {
   constructor(
@@ -33,6 +35,10 @@ export function reasonFor(status: number, code: string): RemoteErrorReason {
   if (status === 540) return 'pausado'
   if (status === 401 || NO_SESSION.has(code)) return 'sin_sesion'
   if (status === 0) return 'sin_conexion'
+  // `push_records`: hay sellos demasiado adelantados.
+  if (code === 'KA004') return 'reloj'
+  // Un tope de filas: no es un dato inválido.
+  if (code === 'KA005') return 'lleno'
   return INVALID.has(code) ? 'invalido' : 'otro'
 }
 
@@ -64,6 +70,13 @@ export function createSupabaseRemote(client: RpcClient): Remote {
   }
 
   return {
+    async now() {
+      const data = await call('server_now', {})
+      if (typeof data !== 'number' || !Number.isSafeInteger(data) || data < 0) {
+        throw new RemoteError('otro', 'Respuesta inesperada al pedir la hora')
+      }
+      return data
+    },
     async push(records) {
       await call('push_records', { p_records: records })
     },

@@ -100,3 +100,27 @@ describe('reloj', () => {
     expect(() => createClock('mi equipo', () => 0)).toThrow()
   })
 })
+
+describe('sellos adelantados', () => {
+  const DAY = 86_400_000
+
+  it('no observa un sello a más de 24 h, y sigue dando sellos', () => {
+    const clock = createClock('pc', () => 1000)
+    clock.observe(at(999_999_999_999_999, 999999, 'x'))
+    expect(clock.tick()).toBe(at(1000, 0, 'pc'))
+    clock.observe(at(1000 + DAY, 0, 'mac'))
+    expect(clock.tick()).toBe(at(1000 + DAY, 1, 'pc'))
+  })
+
+  it('rewind vuelve a la hora actual solo si el reloj quedó a más de 24 h', () => {
+    let now = 10 * DAY
+    const clock = createClock('pc', () => now)
+    clock.tick()
+    now -= DAY
+    clock.rewind()
+    expect(clock.last()).toBe(at(10 * DAY, 0, 'pc'))
+    now -= 1
+    clock.rewind()
+    expect(clock.tick()).toBe(at(now, 1, 'pc'))
+  })
+})

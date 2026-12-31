@@ -39,6 +39,8 @@ const WARNINGS: Partial<Record<SyncState, string>> = {
   sin_conexion: 'Sin conexión: uso la última copia.',
   sin_sesion: 'No has entrado (/entrar): uso la última copia.',
   pausado: 'El proyecto de Supabase está pausado: uso la última copia.',
+  reloj: 'La hora de este equipo está adelantada: corrígela para sincronizar.',
+  lleno: 'La nube está llena: lo nuevo se queda en este equipo.',
   error: 'No se pudo sincronizar: uso la última copia.',
 }
 
@@ -51,7 +53,7 @@ async function claimDay(cloud: StartDayCloud, day: string, timeoutMs: number): P
   const attempt = (async (): Promise<Claim> => {
     const state = await cloud.sync()
     const warning = WARNINGS[state]
-    if (state !== 'al_dia' && state !== 'error') return { won: null, warning }
+    if (state !== 'al_dia' && state !== 'error' && state !== 'lleno') return { won: null, warning }
     return { won: await cloud.claim(day), warning }
   })().catch((): Claim => ({ won: null, warning: WARNINGS.error }))
 

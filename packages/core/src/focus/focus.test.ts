@@ -136,6 +136,7 @@ describe('FocusDay', () => {
     const rows = new Map<string, { record: AnyRec; seq: number }>()
     let seq = 0
     const remote: Remote = {
+      now: async () => 0,
       async push(records) {
         for (const incoming of records) {
           const key = `${incoming.kind}/${incoming.id}`

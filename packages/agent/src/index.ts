@@ -29,6 +29,7 @@ export {
 } from './project/command-approval.js'
 export { COMMIT_ACTION, commitSchema } from './project/commit.js'
 export { readOutput } from './project/output.js'
+export { rememberRequest, setRequestUsed, wasRequestedHere } from './project/requests.js'
 export {
   createSessionKey, deriveSessionKey, normalizeSessionPhrase, SESSION_WORDS, sessionPhraseProblem, sessionProof,
   type SessionKey,

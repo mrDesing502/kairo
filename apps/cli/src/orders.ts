@@ -17,7 +17,7 @@ import {
 } from '@kairo/core'
 import {
   APPLY_ACTION, COMMAND_ACTION, commandProof, COMMIT_ACTION, deriveCommandKey, deriveSessionKey, forgetYes,
-  MIN_COMMAND_KEY, PUSH_ACTION, rememberYes, sessionPhraseProblem, sessionProof, type LocalState,
+  MIN_COMMAND_KEY, PUSH_ACTION, rememberRequest, rememberYes, sessionPhraseProblem, sessionProof, setRequestUsed, type LocalState,
 } from '@kairo/agent'
 import { oneLine, quoted, render, renderChanges, renderCommand, renderCommandSummary, renderCommit, renderPush, renderTotals, visible, wrap } from './show.js'
 
@@ -233,6 +233,8 @@ export function createOrderCommands({ device, local, outbox, sha256, now, newId,
     } catch {
       return { text: 'No pude anotar la orden: el pedido va de 1 a 4000 caracteres y el proyecto hasta 200.' }
     }
+    // Antes que la bandeja: el ejecutor solo prepara lo anotado en su equipo.
+    if (order.type === 'trabajo' && order.device === device) await rememberRequest(local, order, sha256)
     await outbox.add(order)
     syncLater()
     return { text: `Orden anotada: ${describeOrder(order)}` }
@@ -387,6 +389,8 @@ export function createOrderCommands({ device, local, outbox, sha256, now, newId,
       }
       if (!yes) return { text: 'No la puse en la cola.' }
       return online(async (queue) => {
+        // Antes que la nube: el ejecutor podría reclamarla enseguida.
+        await setRequestUsed(local, question.orderId, false)
         await queue.confirm(question.orderId)
         return { text: 'Vuelve a la cola.' }
       })

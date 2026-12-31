@@ -14,6 +14,7 @@ import type { Job, Outcome } from '../worker/worker.js'
 import { rememberYes } from './command-approval.js'
 import { saveOutput } from './output.js'
 import { rememberProposal } from './proposals.js'
+import { rememberRequest } from './requests.js'
 
 // Cada prueba lanza procesos de verdad.
 vi.setConfig({ testTimeout: 60_000 })
@@ -44,6 +45,7 @@ beforeEach(() => {
   mkdirSync(join(base, 'temporal'))
   values = new Map([['carpetas', JSON.stringify([join(base, 'proyectos')])]])
   history = []
+  asked.clear()
   strays = []
 })
 afterEach(() => {
@@ -58,14 +60,29 @@ afterEach(() => {
   rmSync(base, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 })
 })
 
+const asked = new Set<string>()
+
+/** Como si cada orden se hubiera pedido en este equipo, que es como llega de la CLI. */
+const requested = (real: ReturnType<typeof createProjectWork>): ReturnType<typeof createProjectWork> => ({
+  ...real,
+  async execute(job) {
+    const key = JSON.stringify([job.order.id, job.order.project, job.order.request])
+    if (!asked.has(key)) {
+      asked.add(key)
+      await rememberRequest(local, job.order, sha256)
+    }
+    return real.execute(job)
+  },
+})
+
 const work = (extra: Partial<ProjectWorkDeps> = {}) =>
-  createProjectWork({
+  requested(createProjectWork({
     local, sha256, dataFolder: join(base, 'datos'), history: { add: (entry) => void history.push(entry) }, tempDir: join(base, 'temporal'),
     run: async () => {
       throw new Error('Un comando no llama a Claude.')
     },
     ...extra,
-  })
+  }))
 
 function job(command: string, approvals: Approval[] = [], signal = new AbortController().signal) {
   const asked: { action: string; preview: Preview }[] = []

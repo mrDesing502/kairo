@@ -17,6 +17,7 @@ import { rememberProposal } from '../project/proposals.js'
 import { proposePush, PUSH_ACTION, runPush, type PushOptions } from '../project/push.js'
 import { Refused, refuse } from '../project/refused.js'
 import { clip, done, fold, plural, requireOwnGitData, requireProposed, type RepoContext } from '../project/repo.js'
+import { requestState, setRequestUsed } from '../project/requests.js'
 import type { SessionKey } from '../project/session-key.js'
 import type { History } from '../store/history.js'
 import type { LocalState } from '../store/sqlite-store.js'
@@ -223,6 +224,27 @@ export function createProjectWork(deps: ProjectWorkDeps) {
     return proposeEdit(job, context)
   }
 
+  /** Cada petición vale para una sola subida: se gasta justo antes, así un corte no la deja libre. */
+  async function prepare(context: CommandContext, job: Job, request: WorkRequest): Promise<Outcome> {
+    const spend = () => setRequestUsed(local, job.order.id, true)
+    const spending: Job = {
+      ...job,
+      async requestApproval(asked) {
+        await spend()
+        return job.requestApproval(asked)
+      },
+    }
+    try {
+      const outcome = await propose(context, spending, request)
+      // También sube su resultado, aunque no pida permiso.
+      if (outcome.kind === 'terminada') await spend()
+      return outcome
+    } catch (error) {
+      if (error instanceof Refused) await spend()
+      throw error
+    }
+  }
+
   return {
     async execute(job: Job): Promise<Outcome> {
       try {
@@ -231,10 +253,16 @@ export function createProjectWork(deps: ProjectWorkDeps) {
         }
         const request = parseWorkRequest(job.order.request)
         if (request.kind === 'invalido') refuse('Escribe /commit @proyecto <mensaje>, /push @proyecto (sin nada más) o /ejecutar @proyecto <comando>.')
-        const context = setup()
         // Las `usada` se saltan.
         const approval = job.approvals.findLast((each) => each.status === 'aprobada')
-        if (!approval) return await propose(context, job, request)
+        // Antes de buscar el proyecto: preparar ya sube su contenido.
+        if (!approval) {
+          const state = await requestState(local, job.order, sha256)
+          if (state === 'ajena') refuse('Esta orden no se pidió en este equipo: no leí nada.')
+          if (state === 'gastada') refuse('Esta orden ya se preparó una vez: no leí nada. Pídela otra vez.')
+        }
+        const context = setup()
+        if (!approval) return await prepare(context, job, request)
         const effect = effects.get(approval.action)
         if (!effect) refuse('No sé ejecutar esa acción aprobada: no se hace nada.')
         if (effect.kind !== request.kind) refuse('La acción aprobada no corresponde a esta orden: no se hace nada.')

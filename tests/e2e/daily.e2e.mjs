@@ -12,6 +12,8 @@ const CLI = fileURLToPath(new URL('../../apps/cli/dist/index.js', import.meta.ur
 const FULL = 'Estoy ingresando a su agenda'
 const email = `e2e-${randomUUID()}@example.com`
 const password = randomUUID()
+// El día tiene que ser el de hoy: el servidor solo deja reclamar hoy ± 1.
+const today = new Date().toLocaleDateString('en-CA')
 const folders = []
 let url
 let key
@@ -34,7 +36,7 @@ function run(device, lines) {
   const data = mkdtempSync(join(tmpdir(), 'kairo-e2e-'))
   folders.push(data)
   return new Promise((resolve, reject) => {
-    const args = [CLI, '--equipo', device, '--datos', data, '--ahora', '2026-12-28T07:00', '--sin-trabajo']
+    const args = [CLI, '--equipo', device, '--datos', data, '--ahora', `${today}T07:00`, '--sin-trabajo']
     const child = spawn(process.execPath, args, {
       env: { ...process.env, SUPABASE_URL: url, SUPABASE_PUBLISHABLE_KEY: key },
       timeout: 60_000,

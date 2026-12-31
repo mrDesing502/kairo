@@ -12,7 +12,7 @@ function setup(result: Awaited<ReturnType<CloudClient['auth']['signInWithPasswor
     },
     async rpc(fn) {
       log.push(fn)
-      return { data: [], error: null, status: 200 }
+      return { data: fn === 'server_now' ? 0 : [], error: null, status: 200 }
     },
   }
   const store = Object.assign(createMemoryStore(), {

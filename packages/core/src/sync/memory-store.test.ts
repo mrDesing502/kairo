@@ -1,4 +1,8 @@
 import { createMemoryStore } from './memory-store.js'
-import { runStoreContract } from './store-contract.js'
+import { runClockContract, runStoreContract } from './store-contract.js'
 
 runStoreContract(async () => createMemoryStore())
+runClockContract(() => {
+  const store = createMemoryStore()
+  return async () => store
+})

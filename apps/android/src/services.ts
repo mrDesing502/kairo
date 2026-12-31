@@ -31,6 +31,7 @@ export type Services = {
 export async function startServices({ url, key }: { url: string; key: string }) {
   const store = await createExpoStore(await SQLite.openDatabaseAsync('kairo.db'))
   const clock = createClock('telefono', Date.now, (await store.lastStamp()) ?? undefined)
+  clock.seeServerTime(await store.serverTime())
   const storage = guardAccount(createChunkedStorage(SecureStore), SESSION_KEY, (userId) =>
     store.bindAccount(url, userId),
   )

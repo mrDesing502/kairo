@@ -6,7 +6,20 @@ import { z } from 'zod'
  */
 export type Stamp = string
 
-export type Clock = { tick(): Stamp; observe(remote: Stamp): void; last(): Stamp }
+/** Cuánto puede adelantarse un sello a la hora actual; `push_records` aplica el mismo tope. */
+export const MAX_STAMP_AHEAD_MS = 24 * 60 * 60 * 1000
+
+export type Clock = {
+  tick(): Stamp
+  /** Un sello demasiado adelantado no se toma: dejaría el reloj en el futuro o sin sellos. */
+  observe(remote: Stamp): void
+  last(): Stamp
+  isAhead(stamp: Stamp): boolean
+  /** La hora del servidor, en ms: con un equipo atrasado, «ahora» es ella. */
+  seeServerTime(ms: number): void
+  /** Si quedó adelantado (la hora estaba mal y se corrigió), vuelve a la hora actual. */
+  rewind(): void
+}
 
 const DEVICE = '[A-Za-z0-9_-]{1,64}'
 const MS_DIGITS = 15
@@ -37,17 +50,27 @@ function parseStamp(stamp: Stamp): { ms: number; counter: number } {
   }
 }
 
+/** Si el sello va más de `MAX_STAMP_AHEAD_MS` por delante de `now`. */
+export const isAheadOf = (stamp: Stamp, now: number): boolean => Number(stamp.slice(0, MS_DIGITS)) > now + MAX_STAMP_AHEAD_MS
+
 /** Reloj lógico híbrido: sigue la hora del equipo, pero nunca retrocede. */
 export function createClock(deviceId: string, now: () => number, last?: Stamp): Clock {
   const device = deviceIdSchema.parse(deviceId)
   let { ms, counter } = last === undefined ? { ms: 0, counter: 0 } : parseStamp(last)
+
+  let seen = 0
+  // La del equipo, salvo que quede por detrás de la mayor vista en el servidor.
+  const time = () => {
+    const own = now()
+    return seen > 0 && seen > own ? seen : own
+  }
 
   const current = (): Stamp =>
     `${String(ms).padStart(MS_DIGITS, '0')}-${String(counter).padStart(COUNTER_DIGITS, '0')}-${device}`
 
   return {
     tick() {
-      const wall = Math.floor(now())
+      const wall = Math.floor(time())
       if (!(wall >= 0 && wall <= MAX_MS)) throw new RangeError(`Hora fuera de rango: ${wall}`)
 
       if (wall > ms) {
@@ -65,11 +88,21 @@ export function createClock(deviceId: string, now: () => number, last?: Stamp): 
     },
     observe(remote) {
       const seen = parseStamp(remote)
+      if (isAheadOf(remote, time())) return
       if (seen.ms > ms || (seen.ms === ms && seen.counter > counter)) {
         ms = seen.ms
         counter = seen.counter
       }
     },
     last: current,
+    isAhead: (stamp) => isAheadOf(stamp, time()),
+    seeServerTime(server) {
+      if (server > seen && server <= MAX_MS) seen = Math.floor(server)
+    },
+    rewind() {
+      if (!isAheadOf(current(), time())) return
+      ms = Math.floor(time())
+      counter = 0
+    },
   }
 }

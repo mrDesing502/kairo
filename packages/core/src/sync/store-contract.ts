@@ -1,7 +1,10 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createRecord, editRecord, type AnyRec, type Kind } from '../record/record.js'
 import { createClock } from '../record/stamp.js'
+import { mergeRecord } from '../record/merge.js'
+import type { Remote } from './remote.js'
 import type { Store } from './store.js'
+import { createSync } from './sync.js'
 
 const CREATED = '2026-12-27T16:00:00.000Z'
 
@@ -14,6 +17,97 @@ function setup(device = 'pc', start = 1000) {
 }
 
 const ids = (records: AnyRec[]) => records.map((record) => record.id).sort()
+
+/** Lo que hace un equipo con el reloj atrasado. `disk` da un almacén; abrirlo otra vez lee los mismos datos. */
+export function runClockContract(disk: () => () => Promise<Store>): void {
+  describe('reloj atrasado', () => {
+    const BACK = 30 * 86_400_000
+    const real = Date.now.bind(Date)
+    afterEach(() => vi.restoreAllMocks())
+    const setBack = () => void vi.spyOn(Date, 'now').mockImplementation(() => real() - BACK)
+
+    /** La nube: fusiona como `push_records` y da la hora buena. */
+    function cloud() {
+      const rows = new Map<string, { record: AnyRec; seq: number }>()
+      let seq = 0
+      const put = (incoming: AnyRec) => {
+        const stored = rows.get(incoming.id)?.record
+        rows.set(incoming.id, { record: stored ? mergeRecord(stored, incoming) : incoming, seq: ++seq })
+      }
+      const remote: Remote = {
+        now: async () => real(),
+        push: async (records) => records.forEach(put),
+        async pull(after) {
+          const page = [...rows.values()].filter((row) => row.seq > after).sort((a, b) => a.seq - b.seq)
+          return { records: page.map((row) => row.record), cursor: page.at(-1)?.seq ?? after }
+        },
+      }
+      return { remote, put, title: (id: string) => rows.get(id)?.record.fields.title }
+    }
+
+    /** Arranca como las apps: el reloj parte de lo guardado. */
+    async function device(open: () => Promise<Store>, remote: Remote) {
+      const store = await open()
+      const clock = createClock('pc', () => Date.now(), (await store.lastStamp()) ?? undefined)
+      clock.seeServerTime(await store.serverTime())
+      const sync = createSync(store, remote, clock)
+      const create = async (id: string) => {
+        const record: AnyRec = createRecord('task', id, { title: 'uno' }, clock, CREATED)
+        await store.saveLocal(record)
+        return record
+      }
+      const rename = (record: AnyRec, title: string) => store.saveLocal(editRecord(record, { title }, clock))
+      return { store, sync, create, rename }
+    }
+
+    it('lo pendiente sellado hoy gana aunque el reloj quede 30 días atrás', async () => {
+      const server = cloud()
+      const pc = await device(disk(), server.remote)
+      const record = await pc.create('a')
+      await pc.sync.syncNow()
+      await pc.rename(record, 'dos')
+      setBack()
+      expect(await pc.sync.syncNow()).toBe('al_dia')
+      expect(await pc.store.pending(10)).toEqual([])
+      expect(server.title('a')).toBe('dos')
+    })
+
+    it('una edición sin red con el reloj atrasado, tras reabrir, gana en la nube', async () => {
+      const server = cloud()
+      const open = disk()
+      const first = await device(open, server.remote)
+      await first.create('a')
+      await first.sync.syncNow()
+      setBack()
+      const again = await device(open, server.remote)
+      const [record] = await again.store.list('task')
+      if (record) await again.rename(record, 'tres')
+      await again.sync.syncNow()
+      expect(server.title('a')).toBe('tres')
+      expect((await again.store.list('task'))[0]?.fields.title).toBe('tres')
+    })
+
+    it('no aparta lo de los demás', async () => {
+      const server = cloud()
+      const theirs = setup('mac', real()).make('b')
+      server.put(theirs)
+      setBack()
+      const pc = await device(disk(), server.remote)
+      await pc.sync.syncNow()
+      expect(await pc.store.list('task')).toEqual([theirs])
+      expect((await pc.store.aside()).remote).toEqual([])
+    })
+
+    it('guarda la mayor hora de servidor vista, también tras reabrir', async () => {
+      const open = disk()
+      const store = await open()
+      expect(await store.serverTime()).toBe(0)
+      await store.seeServerTime(5000)
+      await store.seeServerTime(3000)
+      expect(await (await open()).serverTime()).toBe(5000)
+    })
+  })
+}
 
 /** Lo que debe cumplir cualquier `Store`: memoria, SQLite y, más adelante, Android. */
 export function runStoreContract(makeStore: () => Promise<Store>): void {
@@ -139,6 +233,29 @@ export function runStoreContract(makeStore: () => Promise<Store>): void {
       expect(await store.lastStamp()).toBe(remote.stamps.title)
       await store.applyRemote([], 2, [{ ...future, kind: 'futuro' }])
       expect(await store.lastStamp()).toBe(future.stamps.title)
+    })
+
+    it('lastStamp ignora los sellos a más de 24 h en el futuro', async () => {
+      const store = await makeStore()
+      const normal = setup('pc', Date.now() - 1000).make('a')
+      const ahead = (device: string) => setup(device, Date.now() + 25 * 3_600_000).make(device)
+      await store.saveLocal(normal)
+      await store.saveLocal(ahead('pc'))
+      await store.applyRemote([ahead('mac')], 1)
+      await store.applyRemote([], 2, [{ ...ahead('telefono'), kind: 'futuro' }])
+      expect(await store.lastStamp()).toBe(normal.stamps.title)
+    })
+
+    it('un cambio local no se pierde ante un sello adelantado ya guardado', async () => {
+      const store = await makeStore()
+      const stuck = setup('pc', Date.now() + 365 * 86_400_000).make('a', { title: 'uno', notes: 'n' })
+      await store.saveLocal(stuck)
+      await store.markSent([stuck])
+      const clock = createClock('pc', Date.now)
+      await store.saveLocal(editRecord(stuck, { title: 'dos' }, clock))
+      const [pending] = await store.pending(10)
+      expect(pending?.fields).toEqual({ title: 'dos', notes: 'n' })
+      expect(pending?.stamps.title).toBe(clock.last())
     })
 
     it('devuelve copias y conserva caracteres raros', async () => {

@@ -5,7 +5,7 @@ import { hasUnstorableText } from '../record/text.js'
 import { RemoteError, type Remote, type RemoteErrorReason } from './remote.js'
 import { stampsOf, type Store } from './store.js'
 
-export type SyncState = 'al_dia' | 'sincronizando' | 'sin_conexion' | 'sin_sesion' | 'pausado' | 'error'
+export type SyncState = 'al_dia' | 'sincronizando' | 'sin_conexion' | 'sin_sesion' | 'pausado' | 'reloj' | 'lleno' | 'error'
 
 const BATCH = 200
 
@@ -13,6 +13,8 @@ const STATE_FOR: Record<RemoteErrorReason, SyncState> = {
   sin_conexion: 'sin_conexion',
   sin_sesion: 'sin_sesion',
   pausado: 'pausado',
+  reloj: 'reloj',
+  lleno: 'lleno',
   invalido: 'error',
   otro: 'error',
 }
@@ -29,14 +31,17 @@ export function createSync(
   let state: SyncState = 'al_dia'
   let running: Promise<SyncState> | null = null
 
-  /** Separa lo que se puede leer de lo que se aparta, y adelanta el reloj con todos los sellos. */
+  const isAhead = (row: unknown) => stampsOf(row).some((stamp) => clock.isAhead(stamp))
+
+  /** Separa lo que se puede usar de lo que se aparta, y adelanta el reloj con todos los sellos. */
   function read(rows: unknown[]): { records: AnyRec[]; unreadable: unknown[] } {
     const records: AnyRec[] = []
     const unreadable: unknown[] = []
     for (const row of rows) {
       for (const stamp of stampsOf(row)) clock.observe(stamp)
       const parsed = recordEnvelopeSchema.safeParse(row)
-      if (parsed.success) records.push(parsed.data)
+      // Lo del futuro no se fusiona todavía: `retryAside` lo recupera cuando deje de serlo.
+      if (parsed.success && !isAhead(row)) records.push(parsed.data)
       else unreadable.push(row)
     }
     return { records, unreadable }
@@ -60,6 +65,19 @@ export function createSync(
       return send(batch.slice(half))
     }
     await store.markSent(batch)
+  }
+
+  /** Lo propio que quedó sellado en el futuro se vuelve a sellar; si no, el servidor lo rechazaría siempre. */
+  async function reseal() {
+    clock.rewind()
+    const ahead = async () => (await store.pending(Number.MAX_SAFE_INTEGER)).filter(isAhead)
+    if ((await ahead()).length === 0) return
+    // Un solo sello y tomado antes de leer: lo que se edite mientras tanto lleva uno mayor y gana.
+    const stamp = clock.tick()
+    for (const record of await ahead()) {
+      const stamps = Object.entries(record.stamps).map(([key, old]) => [key, clock.isAhead(old) ? stamp : old])
+      await store.saveLocal({ ...record, stamps: Object.fromEntries(stamps) })
+    }
   }
 
   async function push() {
@@ -90,13 +108,33 @@ export function createSync(
     }
   }
 
+  /** Antes de juzgar ningún sello: con el reloj atrasado, los buenos parecerían del futuro. */
+  async function readServerTime() {
+    const server = await remote.now()
+    await store.seeServerTime(server)
+    clock.seeServerTime(server)
+  }
+
+  /** Devuelve si la nube está llena: eso no impide descargar ni enviar las órdenes. */
+  async function pushUnlessFull(): Promise<boolean> {
+    try {
+      await push()
+      return false
+    } catch (error) {
+      if (error instanceof RemoteError && error.reason === 'lleno') return true
+      throw error
+    }
+  }
+
   async function run(): Promise<SyncState> {
     try {
+      await readServerTime()
+      await reseal()
       await retryAside()
-      await push()
+      const full = await pushUnlessFull()
       await pull()
       await flush?.()
-      state = 'al_dia'
+      state = full ? 'lleno' : 'al_dia'
     } catch (error) {
       state = error instanceof RemoteError ? STATE_FOR[error.reason] : 'error'
     }

@@ -1,5 +1,5 @@
 import { createClock, createRecord, type AnyRec } from '@kairo/core'
-import { runStoreContract } from '@kairo/core/store-contract'
+import { runClockContract, runStoreContract } from '@kairo/core/store-contract'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -23,6 +23,10 @@ afterEach(closeAll)
 afterAll(() => rmSync(root, { recursive: true, force: true }))
 
 runStoreContract(() => store())
+runClockContract(() => {
+  const path = nextPath()
+  return async () => store(path)
+})
 
 const record = (id: string): AnyRec =>
   createRecord('task', id, { title: id }, createClock('telefono', () => 1000), '2026-12-30T16:00:00.000Z')
@@ -73,6 +77,21 @@ describe('createExpoStore', () => {
     raw.exec('PRAGMA user_version = 99')
     raw.close()
     await expect(store(path)).rejects.toThrow(/más nueva/)
+  })
+
+  it('al reabrir, un sello adelantado guardado no bloquea el reloj', async () => {
+    const path = nextPath()
+    const first = await store(path)
+    const clock = createClock('telefono', () => 1000)
+    const good = createRecord('task', 'a', { title: 'a' }, clock, '2026-12-27T16:00:00.000Z')
+    const stuck = { ...good, id: 'b', stamps: { title: '999999999999999-999999-x' } }
+    await first.saveLocal(good)
+    await first.saveLocal(stuck)
+    closeAll()
+
+    const last = await (await store(path)).lastStamp()
+    expect(last).toBe(good.stamps.title)
+    expect(() => createClock('telefono', Date.now, last ?? undefined).tick()).not.toThrow()
   })
 
   it('se liga a la primera cuenta y rechaza otra, también tras reabrir', async () => {
