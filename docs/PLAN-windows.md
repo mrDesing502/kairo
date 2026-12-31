@@ -20,10 +20,12 @@ Salen a nombre de «Windows PowerShell»: Windows exige una aplicación registra
 
 Con aviso anticipado salen los dos: el anticipado y el de la hora. Posponer solo cambia cuándo vuelve a avisar, nunca la fecha límite, y calla los avisos anteriores a la nueva hora. «En 10 minutos» y «mañana» sin nombrar la tarea valen para el último recordatorio mostrado, que se olvida al cerrar Kairo (lo pospuesto sí se conserva). Como en la tarea 1, solo avisa con Kairo abierto; la app Android reconoce y muestra el aviso, pero todavía no lo hace sonar.
 
-### Tarea 3: Tareas que se repiten
+### Tarea 3: Tareas que se repiten — `feature/tareas-repetidas`
 
-- [ ] Cada día, semana o mes; al completar una aparece la siguiente.
-- [ ] Prueba de la fase: una tarea semanal avisa 15 minutos antes, se puede posponer y al completarla aparece la de la semana siguiente.
+- [x] Cada día, semana o mes; al completar una aparece la siguiente.
+- [x] Prueba de la fase: una tarea semanal avisa 15 minutos antes, se puede posponer y al completarla aparece la de la semana siguiente.
+
+Se entienden «cada día», «todos los días», «cada semana», «todas las semanas», «cada mes», «todos los meses», «cada lunes», «todos los lunes», «cada mes el 5» y «el 5 de cada mes», y completar desde la CLI o desde el tablero crea la siguiente: la primera de la serie que no quede atrás, sin acumular copias por las atrasadas. Límites: archivar termina la serie; reabrir una completada deja también la siguiente; no se admiten intervalos («cada 2 semanas», «cada quince días»), varios días («cada lunes y jueves», «de lunes a viernes»), «cada año» ni otras formas, que quedan como título sin fecha; la repetición no se puede añadir ni quitar en una tarea ya creada. Probado con pruebas automáticas y reloj simulado; falta verlo con el tablero real y en el teléfono.
 
 ### Tarea 4: Revisión de seguridad
 

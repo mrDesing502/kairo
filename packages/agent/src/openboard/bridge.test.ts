@@ -265,6 +265,43 @@ describe('puente · copia', () => {
   })
 })
 
+describe('puente · repetidas', () => {
+  const weekly: Partial<TaskFields> = { dueOn: '2027-01-04', repeat: { every: 'semana' } }
+
+  it('completar en el tablero crea la siguiente, la pasada siguiente su tarjeta y la otra nada', async () => {
+    const w = setup()
+    await w.add('Basura', weekly)
+    const bridge = w.bridge()
+    await w.pass(bridge)
+    w.board.edit(w.card().id, { status: 'done' })
+
+    await expect(w.pass(bridge)).resolves.toEqual({ changed: true, failed: 0 })
+    const following = (await w.tasks()).find((task) => task.id === 'rep:1:k-1')
+    expect(following?.fields).toMatchObject({ status: 'pendiente', dueOn: '2027-01-11' })
+    expect(w.board.cards.size).toBe(1)
+
+    await w.pass(bridge)
+    expect(w.board.cards.size).toBe(2)
+    expect(await w.tasks()).toHaveLength(2)
+    const writes = w.board.writes.length
+    await w.pass(bridge)
+    await expect(w.pass(bridge)).resolves.toEqual({ changed: false, failed: 0 })
+    expect(w.board.writes).toHaveLength(writes)
+    expect(w.board.cards.size).toBe(2)
+  })
+
+  it('archivar en el tablero no crea nada', async () => {
+    const w = setup()
+    await w.add('Basura', weekly)
+    const bridge = w.bridge()
+    await w.pass(bridge)
+    w.board.edit(w.card().id, { archived: true })
+    await w.pass(bridge)
+    await w.pass(bridge)
+    expect((await w.only()).fields.status).toBe('archivada')
+  })
+})
+
 describe('puente · fallos', () => {
   it('un elemento rechazado no impide los demás, se cuenta y se reintenta', async () => {
     const w = setup()

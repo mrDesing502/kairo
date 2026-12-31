@@ -174,16 +174,16 @@ function parseCreate(phrase: Phrase, now: Date): Command | 'sin_activacion' | nu
 
   const early = cutEarly(rest)
   if (early) {
-    const due = extractDue(early.rest.text, early.rest.norm, now)
-    const title = cleanTitle(due.title)
+    const { title: raw, ...when } = extractDue(early.rest.text, early.rest.norm, now)
+    const title = cleanTitle(raw)
     // Sin hora no hay de qué avisar antes: se lee como si la frase fuera parte del título.
-    if (title !== null && due.dueTime !== null) {
-      return { kind: 'crear', draft: { title, dueOn: due.dueOn, dueTime: due.dueTime, ...extra, remindBefore: early.minutes } }
+    if (title !== null && when.dueTime !== null) {
+      return { kind: 'crear', draft: { title, ...when, ...extra, remindBefore: early.minutes } }
     }
   }
-  const due = extractDue(rest.text, rest.norm, now)
-  const title = cleanTitle(due.title)
-  return title === null ? null : { kind: 'crear', draft: { title, dueOn: due.dueOn, dueTime: due.dueTime, ...extra } }
+  const { title: raw, ...when } = extractDue(rest.text, rest.norm, now)
+  const title = cleanTitle(raw)
+  return title === null ? null : { kind: 'crear', draft: { title, ...when, ...extra } }
 }
 
 /** `null` si no queda un título que guardar. */

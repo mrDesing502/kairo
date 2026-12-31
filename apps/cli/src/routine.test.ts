@@ -7,6 +7,8 @@ import {
   createTask,
   focusLogSchema,
   focusMinutes,
+  editTask,
+  reopenTask,
   type AnyRec,
   type Device,
   type Store,
@@ -559,5 +561,71 @@ describe('CLI · avisos anticipados y posponer', () => {
     const help = await setup().say('/ayuda')
     expect(help).toContain('minutos antes')
     expect(help).toContain('pospón')
+  })
+})
+
+describe('CLI · tareas que se repiten', () => {
+  it('avisa antes, se pospone y al completarla aparece la de la semana siguiente', async () => {
+    const NEXT = '2027-01-04'
+    const { say, run, app, goTo, tasks } = setup()
+    await app.tick()
+    expect(await say('anota sacar la basura cada lunes a las 8, 15 minutos antes')).toBe(
+      'Anotado: sacar la basura · 2026-12-28 08:00 · avisa 15 min antes · se repite cada semana',
+    )
+    expect(await run('07:45:00')).toEqual(['Recordatorio (07:45): sacar la basura, a las 08:00'])
+    expect(await say('en 10 minutos')).toBe('Te aviso de nuevo a las 07:55: sacar la basura')
+    expect(await run('07:55:00')).toEqual(['Recordatorio (07:55): sacar la basura, a las 08:00'])
+    expect(await say('ya terminé sacar la basura')).toBe(
+      `Hecha: sacar la basura\nLa próxima: sacar la basura · ${NEXT} 08:00 · avisa 15 min antes · se repite cada semana`,
+    )
+    const following = (await tasks()).find((task) => task.fields.status === 'pendiente')
+    expect(following?.fields.dueOn).toBe(NEXT)
+    expect(following?.fields).not.toHaveProperty('snoozedUntil')
+
+    goTo('07:00:00', NEXT)
+    await app.tick()
+    goTo('07:45:00', NEXT)
+    expect(await app.tick()).toBe('Recordatorio (07:45): sacar la basura, a las 08:00')
+  })
+
+  it('reabrir y volver a completar no toca la siguiente', async () => {
+    const { say, add, tasks, store } = setup()
+    await add('regar', { dueOn: DAY, repeat: { every: 'dia' } })
+    await say('ya terminé regar')
+    const [first, following] = await tasks()
+    if (!first || !following) throw new Error('faltan tareas')
+    await store.saveLocal(editTask(following, { title: 'regar más' }, createClock('mac', () => Date.now())) as unknown as AnyRec)
+    await store.saveLocal(reopenTask(first, createClock('mac', () => Date.now())) as unknown as AnyRec)
+    expect(await say('ya terminé regar')).toContain('1.')
+    expect(await say('1')).toContain('Hecha: regar')
+    expect((await tasks()).map((task) => task.fields.title).sort()).toEqual(['regar', 'regar más'])
+  })
+
+  it('guarda primero la siguiente: un corte no pierde la serie ni duplica', async () => {
+    const disk = memory()
+    const { say, add, tasks } = setup({ disk })
+    await add('regar', { dueOn: DAY, repeat: { every: 'dia' } })
+    const save = disk.store.saveLocal.bind(disk.store)
+    let calls = 0
+    disk.store.saveLocal = async (record) => {
+      if ((calls += 1) === 2) throw new Error('corte')
+      return save(record)
+    }
+    await expect(say('ya terminé regar')).rejects.toThrow('corte')
+    expect((await tasks()).map((task) => task.fields.status)).toEqual(['pendiente', 'pendiente'])
+    await say('ya terminé regar')
+    await say('1')
+    expect(await tasks()).toHaveLength(2)
+  })
+
+  it('archivar termina la serie y lo dice', async () => {
+    const { say, add, tasks } = setup()
+    await add('regar', { dueOn: DAY, repeat: { every: 'dia' } })
+    expect(await say('/archivar regar')).toBe('Archivada: regar\nYa no se repetirá.')
+    expect(await tasks()).toHaveLength(1)
+  })
+
+  it('la ayuda trae un ejemplo', async () => {
+    expect(await setup().say('/ayuda')).toContain('cada lunes')
   })
 })

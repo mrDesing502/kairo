@@ -1,6 +1,6 @@
 /** El puente: copia entre las tareas de Kairo y el tablero solo lo que cambió desde lo último acordado. */
 import {
-  canonical, createClock, createTask, editTask, taskSchema,
+  canonical, createClock, createTask, editTask, nextOccurrence, taskSchema,
   type AnyRec, type Clock, type Device, type Store, type Task,
 } from '@kairo/core'
 import { OpenboardError, type OpenboardClient } from './client.js'
@@ -122,6 +122,13 @@ export function createOpenboardBridge({ api, store, clock, device, now, newId }:
       const completed = card.completed_at === null ? now() : new Date(card.completed_at)
       let next = applyToTask(current, target, clock, completed.toISOString())
       if (next.fields.openboardId !== card.id) next = editTask(next, { openboardId: card.id }, clock)
+      const following = current.fields.status !== 'hecha' ? nextOccurrence(next) : null
+      // Antes que la completada: si se corta, repetir no pierde la serie ni la duplica.
+      if (following && !(await store.list('task')).some((each) => each.id === following.id)) {
+        await save(following, null)
+        // No entró en esta pasada: la siguiente le crea su tarjeta.
+        dirty = true
+      }
       // Primero Kairo: si se corta, lo acordado sigue siendo el de antes y se repite sin perder nada.
       if (next !== current) await save(next, current)
 
