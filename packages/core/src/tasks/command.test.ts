@@ -255,3 +255,110 @@ describe('revisión: bordes hallados al corregir', () => {
     sinFecha('para la PC Gamer comprar RAM'),
   ])
 })
+
+describe('avisos anticipados al crear', () => {
+  const carlos = (minutes: number) =>
+    crear('llamar a Carlos', { dueOn: '2027-01-01', dueTime: '15:00', remindBefore: minutes })
+  const base = 'Recuérdame llamar a Carlos el viernes a las tres'
+
+  check([
+    [`${base}, 15 minutos antes`, carlos(15)],
+    [`${base} 15 min antes.`, carlos(15)],
+    [`${base}, avísame una hora antes`, carlos(60)],
+    [`${base} y avísame media hora antes`, carlos(30)],
+    [`${base}, recuérdame un cuarto de hora antes`, carlos(15)],
+    [`${base} con aviso dos horas antes`, carlos(120)],
+    [`${base}, cuarenta y cinco minutos antes`, carlos(45)],
+    [`${base}, 24 horas antes`, carlos(1440)],
+    ['Urgente llamar a Carlos el viernes a las 3, 5 minutos antes', crear('llamar a Carlos', { dueOn: '2027-01-01', dueTime: '15:00', remindBefore: 5, priority: 1 })],
+    // Sin hora no hay de qué avisar antes: todo queda en el título, como siempre.
+    ['Anota llegar 10 minutos antes', crear('llegar 10 minutos antes')],
+    ['Anota pagar mañana, 15 minutos antes', crear('pagar mañana, 15 minutos antes')],
+  ])
+
+  it.each([
+    `${base}, 25 horas antes`,
+    `${base}, 0 minutos antes`,
+    `${base}, treinta y cinco minutos antes`,
+    `${base}, 2 horas 30 minutos antes`,
+    `${base}, 1,5 horas antes`,
+    `${base}, como 15 minutos antes`,
+    `${base}, 10 o 15 minutos antes`,
+    `${base}, 15 minutos antes de salir`,
+  ])('«%s» no adivina un aviso', (text) => {
+    const command = parseCommand(text, NOW)
+    expect(command.kind).toBe('crear')
+    if (command.kind !== 'crear') return
+    expect(command.draft).not.toHaveProperty('remindBefore')
+    expect(command.draft.title).toMatch(/antes/)
+  })
+})
+
+describe('avisar antes de una tarea', () => {
+  const avisar = (minutes: number, query: string): Command => ({ kind: 'avisar', minutes, query })
+  check([
+    ['Avísame 15 minutos antes de llamar a Carlos', avisar(15, 'llamar a Carlos')],
+    ['avisame una hora antes de la reunión.', avisar(60, 'la reunión')],
+    ['Avísame 10 minutos antes del banco', avisar(10, 'banco')],
+    ['avísame media hora antes de la tarea de pagar la luz', avisar(30, 'pagar la luz')],
+    ['Kairo, avísame 15 minutos antes', avisar(15, '')],
+  ])
+
+  it.each(['¿Avísame 15 minutos antes?', 'avísame antes de salir', 'avísame 2000 minutos antes de salir', 'avísame 15 minutos después'])(
+    '«%s» es desconocido',
+    (text) => expect(parseCommand(text, NOW)).toEqual(desconocido(text)),
+  )
+})
+
+describe('posponer', () => {
+  type Delay = Extract<Command, { kind: 'posponer' }>['delay']
+  const posponer = (delay: Delay, query = '', bare = false): Command => ({ kind: 'posponer', delay, query, bare })
+  const diez = { minutes: 10 }
+
+  check([
+    ['en 10 minutos', posponer(diez, '', true)],
+    ['En diez minutos.', posponer(diez, '', true)],
+    ['mañana', posponer('manana', '', true)],
+    ['en dos horas', posponer({ minutes: 120 }, '', true)],
+    ['Recuérdamelo en 10 minutos', posponer(diez)],
+    ['recuérdamelo mañana', posponer('manana')],
+    ['Recuérdame en 10 minutos', posponer(diez)],
+    ['Recuérdame mañana', posponer('manana')],
+    ['Kairo, recuérdame mañana, por favor', posponer('manana')],
+    ['pospón 10 minutos', posponer(diez)],
+    ['posponlo en media hora', posponer({ minutes: 30 })],
+    ['posponla mañana', posponer('manana')],
+    ['aplázalo para mañana', posponer('manana')],
+    ['pospón pagar la luz 10 minutos', posponer(diez, 'pagar la luz')],
+    ['Posponer la reunión hasta mañana', posponer('manana', 'la reunión')],
+    ['aplaza la reunión de mañana para mañana', posponer('manana', 'la reunión de mañana')],
+    ['aplazar la tarea de pagar la luz, en una hora', posponer({ minutes: 60 }, 'pagar la luz')],
+    ['pospón la tarea 10 minutos', posponer(diez)],
+    // Crear sigue siendo crear.
+    ['Recuérdame mañana llamar a Ana', crear('llamar a Ana', { dueOn: '2026-12-28' })],
+    ['Anota hacer la tarea en dos horas', crear('hacer la tarea en dos horas')],
+    ['dame 10 minutos', permiso(10)],
+  ])
+
+  it.each([
+    'pospón la reunión de mañana',
+    'pospón lo del informe de mañana',
+    'pospón la reunión pasado mañana',
+    'pospón la reunión para pasado mañana',
+    'pospón la reunión mañana a las 8',
+    'pospón la reunión a las 3 mañana',
+    'pospón la reunión por la mañana',
+    'pospón la reunión de 10 minutos',
+    'pospón la reunión 2 horas 30 minutos',
+    'pospón la reunión en 0 minutos',
+    'pospón la reunión en 25 horas',
+    'pospón la reunión',
+    '¿pospón la reunión 10 minutos?',
+    '¿mañana?',
+    'pasado mañana',
+    '10 minutos',
+    'recuérdamelo',
+  ])('«%s» es desconocido', (text) => {
+    expect(parseCommand(text, NOW)).toEqual(desconocido(text))
+  })
+})

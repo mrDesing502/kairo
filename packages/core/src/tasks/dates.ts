@@ -26,7 +26,7 @@ const DATE =
   `|(?<monthDay>\\d{1,2} de (?:${MONTH})(?: de \\d{4})?)|(?<dayOfMonth>\\d{1,2}))` +
   `|(?:para )?(?<bare>${WEEKDAY}))`
 // Tras estas palabras la fecha describe algo («el informe del lunes», «cada viernes») y se queda en el título.
-const DESCRIBES = /(?:^| )(?:de|del|la|las|los|lo|un|una|en|sobre|con|por|a|y|o|que|desde|hasta|cada|pasado|ultimo)$/
+export const DESCRIBES = /(?:^| )(?:de|del|la|las|los|lo|un|una|en|sobre|con|por|a|y|o|que|desde|hasta|cada|pasado|ultimo)$/
 
 // «la reunión del lunes a las 3»: la hora es de lo descrito, no de la tarea.
 const DESCRIBED_DATE = new RegExp(

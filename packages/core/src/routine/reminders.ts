@@ -5,19 +5,34 @@ import type { Device, Task } from '../tasks/task.js'
 /** Más adelantado que esto, lo guardado viene de un reloj mal puesto. */
 const CLOCK_SLACK_MS = 3_600_000
 
+/** El instante (ms) de la fecha y hora de la tarea, o `null` si le falta alguna. */
+export function dueInstant({ dueOn, dueTime }: Pick<Task['fields'], 'dueOn' | 'dueTime'>): number | null {
+  if (dueOn === null || dueTime === null) return null
+  return startOfDay(dueOn) + (Number(dueTime.slice(0, 2)) * 60 + Number(dueTime.slice(3))) * 60_000
+}
+
+/** Todos los instantes en que la tarea debe avisar. */
+function alarms(fields: Task['fields']): number[] {
+  const due = dueInstant(fields)
+  const early = due !== null && fields.remindBefore ? [due - fields.remindBefore * 60_000] : []
+  const times = due === null ? early : [...early, due]
+  if (!fields.snoozedUntil) return times
+  // Posponer calla lo que iba antes.
+  const until = Date.parse(fields.snoozedUntil)
+  return [...times.filter((time) => time > until), until]
+}
+
 /**
- * Las tareas cuya hora cae en `(from, to]`. La Mac y el teléfono avisan de todas;
- * la PC, solo de las suyas y las de cualquiera.
+ * Las tareas con un aviso en `(from, to]`; de cada una, solo el último. La Mac y el teléfono avisan de
+ * todas; la PC, solo de las suyas y las de cualquiera.
  */
 export function dueReminders(tasks: Task[], from: Date, to: Date, device: Device): { taskId: string; at: string }[] {
   const mine = ({ fields: { assignee } }: Task) => device !== 'pc' || assignee === device || assignee === 'cualquiera'
   return tasks
     .filter((task) => isOpen(task) && mine(task))
-    .flatMap(({ id, fields: { dueOn, dueTime } }) => {
-      if (dueOn === null || dueTime === null) return []
-      const minutes = Number(dueTime.slice(0, 2)) * 60 + Number(dueTime.slice(3))
-      const at = startOfDay(dueOn) + minutes * 60_000
-      return at > from.getTime() && at <= to.getTime() ? [{ taskId: id, at: new Date(at).toISOString() }] : []
+    .flatMap(({ id, fields }) => {
+      const inWindow = alarms(fields).filter((at) => at > from.getTime() && at <= to.getTime())
+      return inWindow.length > 0 ? [{ taskId: id, at: new Date(Math.max(...inWindow)).toISOString() }] : []
     })
     .sort((a, b) => Date.parse(a.at) - Date.parse(b.at))
 }

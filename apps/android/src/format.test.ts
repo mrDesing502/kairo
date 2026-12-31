@@ -31,4 +31,10 @@ describe('saludo y fechas', () => {
   ])('fecha %s %s', (dueOn, dueTime, expected) => {
     expect(dueLabel(dueOn, dueTime, at('2026-12-30T10:00:00'))).toBe(expected)
   })
+
+  it('añade el aviso anticipado solo si hay hora', () => {
+    const now = at('2026-12-30T10:00:00')
+    expect(dueLabel('2026-12-30', '15:00', now, 15)).toBe('Hoy, 3:00 p. m. · avisa 15 min antes')
+    expect(dueLabel('2026-12-30', null, now, 15)).toBe('Hoy')
+  })
 })

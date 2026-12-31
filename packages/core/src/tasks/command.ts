@@ -1,4 +1,4 @@
-import { extractDue, startsWithDate } from './dates.js'
+import { DESCRIBES, extractDue, startsWithDate } from './dates.js'
 import type { TaskFields } from './task.js'
 import { fold, NUMBER, toNumber } from './text.js'
 
@@ -11,7 +11,12 @@ export type Command =
   | { kind: 'completar'; query: string }
   | { kind: 'enfoque'; action: FocusAction }
   | { kind: 'permiso'; target: string | null; minutes: number; reason: string }
+  | { kind: 'avisar'; minutes: number; query: string }
+  /** `bare`: la frase es solo «en 10 minutos» o «mañana», y sin un recordatorio reciente no es una orden. */
+  | { kind: 'posponer'; delay: Delay; query: string; bare: boolean }
   | { kind: 'desconocido'; text: string }
+
+export type Delay = { minutes: number } | 'manana'
 
 const MAX_INPUT = 500
 const WAKE = /^(?:(?:oye|hey) )?kairo(?![a-z])[\s,:.]*/
@@ -35,6 +40,88 @@ function skip(phrase: Phrase, pattern: RegExp): { rest: Phrase; match: RegExpExe
   if (!match) return null
   const after = slice(phrase, match[0].length)
   return { rest: slice(after, SEPARATOR.exec(after.norm)?.[0].length ?? 0), match }
+}
+
+const SPAN = `(?:(?<amount>${NUMBER}) (?<unit>minutos?|min|horas?)|(?<half>media hora)|(?<quarter>un cuarto de hora))`
+const MAX_SPAN = 1440
+/** «treinta y cinco», «2 horas 30», «como 15»: lo de delante cambia la cantidad, y no se adivina. */
+const UNSURE = new RegExp(
+  `(?:(?<![\\p{L}\\p{N}])(?:(?:(?:${NUMBER}|veinti\\p{L}+) y|hora|horas|minutos?|min)(?: y)?|ciento|como|unos|unas|casi|menos|mas|otros|o|y|entre|no))$`,
+  'u',
+)
+
+/**
+ * Una duración al final de la frase, de 1 a 1440 minutos. `mark` es la palabra que la separa del resto
+ * («en», «avísame»); sin ella, lo de delante no puede ser parte de la cantidad.
+ */
+function spanAtEnd(norm: string, mark: string, after = '') {
+  const match = new RegExp(`(?<![^\\s,])(?:(?<mark>${mark})[\\s,:]+)?${SPAN}${after}$`).exec(norm)
+  const groups = match?.groups
+  if (!match || !groups) return null
+  const { amount, unit, half, quarter } = groups
+  const minutes = half ? 30 : quarter ? 15 : toNumber(amount ?? '') * (unit?.startsWith('hora') ? 60 : 1)
+  const head = norm.slice(0, match.index).trimEnd()
+  // «1,5 horas»: la coma pegada a la cifra es un decimal.
+  const split = /\d[,.]$/.test(norm.slice(0, match.index)) || UNSURE.test(head)
+  if (minutes < 1 || minutes > MAX_SPAN || (!groups.mark && split)) return null
+  return { minutes, start: match.index, marked: groups.mark !== undefined }
+}
+
+/** «…, avísame 15 minutos antes» al final de un encargo. */
+function cutEarly(phrase: Phrase): { rest: Phrase; minutes: number } | null {
+  const norm = phrase.norm.replace(/[\s.,;:!]+$/, '')
+  const span = spanAtEnd(norm, '(?:y )?(?:avisame|recuerdame)|con aviso(?: de)?', ' antes')
+  return span && { rest: slice(phrase, 0, span.start), minutes: span.minutes }
+}
+
+/** La frase sin signos de apertura, puntuación final ni «por favor». */
+function bare(phrase: Phrase): Phrase {
+  const start = /^(?:[\s¿¡]|por favor[\s,]+)*/.exec(phrase.norm)?.[0].length ?? 0
+  const body = slice(phrase, start)
+  return slice(body, 0, body.norm.replace(/(?:[\s.,;:!?]|(?<=[\s,])por favor)+$/, '').length)
+}
+
+const SNOOZE = /^(?:pospon(?:er|lo|la)?|aplaza(?:r|lo|la)?)(?![a-z])/
+const AGAIN = new RegExp(`^(?<ask>recuerdame(?:lo)?[\\s,]+)?(?:en ${SPAN}|(?<to>para )?manana)$`)
+// «a las 3 mañana»: la hora puede ser la del nuevo aviso.
+const ENDS_IN_HOUR = new RegExp(`(?:^| )(?:a|para|hasta) las? (?:${NUMBER})(?::\\d\\d| y \\S+)?$`)
+
+/** El retraso al final de «pospón …»; `head` es lo que queda delante. */
+function readDelay({ norm }: Phrase): { delay: Delay; start: number } | null {
+  const day = /(?<![^\s,])(?:(?<to>para|hasta) )?manana$/.exec(norm)
+  const span = day ? null : spanAtEnd(norm, 'en')
+  const start = day?.index ?? span?.start
+  if (start === undefined) return null
+  const head = norm.slice(0, start).replace(/[\s,:;]+$/, '')
+  // «la reunión de mañana» describe la tarea, no dice cuándo avisar.
+  const marked = day ? day.groups?.to !== undefined : span?.marked
+  if ((!marked && DESCRIBES.test(head)) || (day && ENDS_IN_HOUR.test(head))) return null
+  return { delay: span ? { minutes: span.minutes } : 'manana', start }
+}
+
+function parseSnooze(phrase: Phrase): Command | null {
+  // Tiene efectos: una pregunta no es una orden.
+  if (/[¿?]/.test(phrase.text)) return null
+  const order = bare(phrase)
+
+  const verb = skip(order, SNOOZE)
+  if (verb) {
+    const found = readDelay(verb.rest)
+    if (!found) return null
+    const head = slice(verb.rest, 0, verb.rest.norm.slice(0, found.start).replace(/[\s,:;]+$/, '').length)
+    const query = head.norm === 'la tarea' ? '' : (skip(head, BEFORE_VERB)?.rest ?? head).text
+    return { kind: 'posponer', delay: found.delay, query, bare: false }
+  }
+
+  const again = AGAIN.exec(order.norm)
+  if (!again?.groups || (!again.groups.ask && again.groups.to)) return null
+  let delay: Delay = 'manana'
+  if (!order.norm.endsWith('manana')) {
+    const span = spanAtEnd(order.norm, 'en')
+    if (!span) return null
+    delay = { minutes: span.minutes }
+  }
+  return { kind: 'posponer', delay, query: '', bare: !again.groups.ask }
 }
 
 /** «para la PC nueva» habla de la PC, no la asigna: detrás debe venir el encargo o su fecha. */
@@ -85,11 +172,25 @@ function parseCreate(phrase: Phrase, now: Date): Command | 'sin_activacion' | nu
     rest = skip(rest, /^que(?= )/)?.rest ?? rest
   }
 
+  const early = cutEarly(rest)
+  if (early) {
+    const due = extractDue(early.rest.text, early.rest.norm, now)
+    const title = cleanTitle(due.title)
+    // Sin hora no hay de qué avisar antes: se lee como si la frase fuera parte del título.
+    if (title !== null && due.dueTime !== null) {
+      return { kind: 'crear', draft: { title, dueOn: due.dueOn, dueTime: due.dueTime, ...extra, remindBefore: early.minutes } }
+    }
+  }
   const due = extractDue(rest.text, rest.norm, now)
-  let title = due.title.replace(/^[\s,:;.]+|[\s,:;.!]+$/g, '')
+  const title = cleanTitle(due.title)
+  return title === null ? null : { kind: 'crear', draft: { title, dueOn: due.dueOn, dueTime: due.dueTime, ...extra } }
+}
+
+/** `null` si no queda un título que guardar. */
+function cleanTitle(raw: string): string | null {
+  let title = raw.replace(/^[\s,:;.]+|[\s,:;.!]+$/g, '')
   if (!title.includes('¿')) title = title.replace(/\?+$/, '')
-  if (!/[\p{L}\p{N}]/u.test(title) || title.length > 200) return null
-  return { kind: 'crear', draft: { title, dueOn: due.dueOn, dueTime: due.dueTime, ...extra } }
+  return /[\p{L}\p{N}]/u.test(title) && title.length <= 200 ? title : null
 }
 
 const FOCUS = '(?:el )?(?:enfoque|bloqueo|pomodoro)'
@@ -146,10 +247,7 @@ const BEFORE_VERB = /^(?:la tarea(?: de)?[:,]? |de )(?=\p{L}+(?:ar|er|ir)(?:me|t
 
 /** Órdenes que solo valen si son la frase completa. */
 function parseOrder(phrase: Phrase): Command | null {
-  const start = /^(?:[\s¿¡]|por favor[\s,]+)*/.exec(phrase.norm)?.[0].length ?? 0
-  const body = slice(phrase, start)
-  const end = body.norm.replace(/(?:[\s.,;:!?]|(?<=[\s,])por favor)+$/, '').length
-  const order = slice(body, 0, end)
+  const order = bare(phrase)
   const { norm } = order
 
   if (/^(?:y )?(?:que sigue(?: ahora)?|que es lo que sigue|que hago ahora|que me toca(?: ahora)?)$/.test(norm)) {
@@ -171,6 +269,15 @@ function parseOrder(phrase: Phrase): Command | null {
   const permit = parsePermit(order)
   if (permit) return permit
 
+  const early = new RegExp(`^avisame ${SPAN} antes(?: (?:de|del) (?<query>.+))?$`).exec(norm)
+  if (early) {
+    const span = spanAtEnd(norm.slice(0, norm.indexOf(' antes') + ' antes'.length), 'avisame', ' antes')
+    if (!span) return null
+    const said = early.groups?.query
+    const target = said === undefined ? null : slice(order, norm.length - said.length)
+    return { kind: 'avisar', minutes: span.minutes, query: target ? (skip(target, BEFORE_VERB)?.rest ?? target).text : '' }
+  }
+
   const done = /^(?:(?:ya )?(?:termine|complete)(?: con)?|ya hice|completa la tarea|marca como (?:hecha|completada|lista)(?: la tarea)?)[\s,:]+(?=\S)/.exec(norm)
   if (!done) return null
   const after = slice(order, done[0].length)
@@ -188,7 +295,9 @@ export function parseCommand(text: string, now: Date): Command {
   const awake = skip(whole, WAKE)?.rest ?? whole
   const phrase = skip(awake, /^por favor(?![a-z])/)?.rest ?? awake
 
-  const created = parseCreate(phrase, now)
+  // «recuérdame mañana» como frase completa pospone; con algo detrás, crea.
+  const snooze = parseSnooze(phrase)
+  const created = snooze ?? parseCreate(phrase, now)
   const command = created === 'sin_activacion' ? parseOrder(phrase) : created
   return command ?? { kind: 'desconocido', text }
 }

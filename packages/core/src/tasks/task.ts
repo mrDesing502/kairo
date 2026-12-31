@@ -23,6 +23,10 @@ const shape = {
   source: z.enum(['voz', 'texto', 'correo', 'calendario', 'proyecto']),
   /** La tarjeta del tablero de la Mac. Sin valor: nunca llegó allí. */
   openboardId: z.string().optional(),
+  /** Minutos antes de la hora para un aviso anticipado. */
+  remindBefore: z.int().min(1).max(1440).nullable().optional(),
+  /** Hasta cuándo se pospuso el aviso; la fecha límite no cambia. */
+  snoozedUntil: instant.nullable().optional(),
 }
 /** Admite campos que añada otra versión de la app. */
 const storedFields = z.looseObject(shape)
