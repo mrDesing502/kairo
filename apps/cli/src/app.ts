@@ -33,6 +33,7 @@ import { createAccessCommands, type AccessQuestion, type AccessReply } from './a
 import { describeTask, elapsedText } from './format.js'
 import { createFocusCommands } from './focus.js'
 import { createOrderCommands, type OrderQuestion, type OrderReply } from './orders.js'
+import { showPlan } from './plan.js'
 import { createRoutineCommands, type RoutineQuestion, type RoutineReply } from './routine.js'
 import { renderOutput } from './show.js'
 import { createTimer } from './timer.js'
@@ -115,7 +116,7 @@ const HELP = `Escribe lo que necesites, por ejemplo:
   anota sacar la basura cada lunes a las 7 de la noche (también: cada día, cada mes el 5)
 Comandos: /entrar /sync /estado /lista /archivar <texto> /ayuda /salir
 Horario: /horario [25/5|50/10] · /enfoque [aceptar]
-Rutina: /iniciar-dia · /prioridades · /cierre
+Rutina: /iniciar-dia · /prioridades · /plan · /cierre
   /sugerencias [leer <archivo> [@proyecto] | aceptar <n> | descartar <n>]
 Órdenes para que trabajen tus computadoras:
   /pedir [correo:|documento:|evento:] [@proyecto] <texto>
@@ -494,6 +495,10 @@ export function createApp(deps: AppDeps) {
         return routineReply(await routine.start())
       case '/prioridades':
         return routineReply(await routine.priorities())
+      case '/plan': {
+        const { tasks, warning } = await loadTasks()
+        return { text: `${await showPlan(tasks, { store, device, now })}${warning}` }
+      }
       case '/cierre':
         return routineReply(await routine.closing())
       case '/sugerencias':
