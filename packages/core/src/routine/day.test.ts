@@ -45,7 +45,7 @@ describe('buildBriefing', () => {
       task('importante', { priority: 1 }),
       task('hecha', { status: 'hecha' }),
     ]
-    expect(brief({ tasks }).proposals.map((each) => each.fields.title)).toEqual(['vencida', 'de hoy', 'importante'])
+    expect(brief({ tasks }).proposals.map((each) => each.fields.title)).toEqual(['importante', 'vencida', 'de hoy'])
   })
 
   it('sin datos no inventa nada', () => {

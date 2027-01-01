@@ -33,7 +33,7 @@ import { createAccessCommands, type AccessQuestion, type AccessReply } from './a
 import { describeTask, elapsedText } from './format.js'
 import { createFocusCommands } from './focus.js'
 import { createOrderCommands, type OrderQuestion, type OrderReply } from './orders.js'
-import { showPlan } from './plan.js'
+import { planNotice, readjustPlan, showPlan } from './plan.js'
 import { createRoutineCommands, type RoutineQuestion, type RoutineReply } from './routine.js'
 import { renderOutput } from './show.js'
 import { createTimer } from './timer.js'
@@ -116,7 +116,7 @@ const HELP = `Escribe lo que necesites, por ejemplo:
   anota sacar la basura cada lunes a las 7 de la noche (también: cada día, cada mes el 5)
 Comandos: /entrar /sync /estado /lista /archivar <texto> /ayuda /salir
 Horario: /horario [25/5|50/10] · /enfoque [aceptar]
-Rutina: /iniciar-dia · /prioridades · /plan · /cierre
+Rutina: /iniciar-dia · /prioridades · /plan [reajustar] · /cierre
   /sugerencias [leer <archivo> [@proyecto] | aceptar <n> | descartar <n>]
 Órdenes para que trabajen tus computadoras:
   /pedir [correo:|documento:|evento:] [@proyecto] <texto>
@@ -228,14 +228,26 @@ export function createApp(deps: AppDeps) {
   /** Preguntas cuya respuesta es un secreto. */
   const SECRET: Question['kind'][] = ['clave', 'clave-nueva', 'clave-repetida', 'clave-comando', 'clave-sesion']
 
-  /** Lo que pasa cada 30 segundos: el enfoque real y los recordatorios. */
+  const planDeps = { store, local, device, now }
+
+  /** Lo que pasa cada 30 segundos: el enfoque real, los recordatorios y el aviso de reajuste. */
   async function beat(): Promise<string[]> {
     await focus.track()
     await timer.track()
     board?.tick(boardCloud())
     // Con la contraseña a medio escribir no se muestra nada: queda para el tic siguiente.
     if (question && SECRET.includes(question.kind)) return []
-    return [...(work?.notices() ?? []), ...(board?.notices() ?? []), ...(notifier?.notices() ?? []), ...(await routine.reminders())]
+    const notices = [...(work?.notices() ?? []), ...(board?.notices() ?? []), ...(notifier?.notices() ?? []), ...(await routine.reminders())]
+    // Si el plan no se puede comparar, lo demás sale igual.
+    return [...notices, ...(await planNotice(planDeps).catch(() => []))]
+  }
+
+  async function planCommand(argument: string): Promise<string> {
+    const verb = argument.toLowerCase()
+    if (verb !== '' && verb !== 'reajustar') return 'Usa /plan o /plan reajustar.'
+    const { tasks, warning } = await loadTasks()
+    const text = verb === '' ? await showPlan(tasks, planDeps) : await readjustPlan(tasks, planDeps)
+    return `${text}${warning}`
   }
 
   async function workCommand(argument: string): Promise<string> {
@@ -495,10 +507,8 @@ export function createApp(deps: AppDeps) {
         return routineReply(await routine.start())
       case '/prioridades':
         return routineReply(await routine.priorities())
-      case '/plan': {
-        const { tasks, warning } = await loadTasks()
-        return { text: `${await showPlan(tasks, { store, device, now })}${warning}` }
-      }
+      case '/plan':
+        return { text: await planCommand(argument) }
       case '/cierre':
         return routineReply(await routine.closing())
       case '/sugerencias':

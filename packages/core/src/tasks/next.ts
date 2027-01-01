@@ -11,11 +11,21 @@ function urgency({ fields }: Task, today: string): number {
   return fields.topOn === today ? 2 : 3
 }
 
+/** Abierta, y de este equipo o de cualquiera. */
+export const isMine = (task: Task, device: Device) =>
+  isOpen(task) && (task.fields.assignee === device || task.fields.assignee === 'cualquiera')
+
+/** Prioridad 1 que no es para más adelante. */
+export const isUrgent = ({ fields }: Task, today: string) =>
+  fields.priority === 1 && (fields.dueOn === null || fields.dueOn <= today)
+
+/** Primero lo urgente; dentro de cada grupo, por fecha, prioridad y antigüedad. */
 export function rankTasks(tasks: Task[], device: Device, today: string): Task[] {
   return tasks
-    .filter((task) => isOpen(task) && (task.fields.assignee === device || task.fields.assignee === 'cualquiera'))
+    .filter((task) => isMine(task, device))
     .sort(
       (a, b) =>
+        Number(isUrgent(b, today)) - Number(isUrgent(a, today)) ||
         urgency(a, today) - urgency(b, today) ||
         a.fields.priority - b.fields.priority ||
         byText(a.createdAt, b.createdAt) ||

@@ -22,9 +22,9 @@ describe('rankTasks', () => {
       task('futura', { dueOn: '2026-12-28', priority: 3 }, '2026-12-23T00:00:00.000Z'),
     ]
     expect(ids(rankTasks(tasks, 'pc', TODAY))).toEqual([
-      'vencida', 'hoy', 'top', 'alta', 'vieja', 'nueva', 'topAyer', 'futura',
+      'alta', 'vencida', 'hoy', 'top', 'vieja', 'nueva', 'topAyer', 'futura',
     ])
-    expect(nextTask(tasks, 'pc', TODAY)?.id).toBe('vencida')
+    expect(nextTask(tasks, 'pc', TODAY)?.id).toBe('alta')
   })
 
   it('ignora hechas, archivadas y las de otro equipo; conserva las en curso', () => {
@@ -77,5 +77,22 @@ describe('revisión: letras sueltas y desempate', () => {
   it('con todo lo demás igual, desempata por id', () => {
     const same = [task('z', { title: 'Pagar' }), task('a', { title: 'Pagar' })]
     expect(ids(findTasks(same, 'pagar'))).toEqual(['a', 'z'])
+  })
+})
+
+describe('lo urgente primero', () => {
+  it('prioridad 1 sin fecha, de hoy o vencida va antes que todo; la futura conserva su lugar', () => {
+    const tasks = [
+      task('vencida', { dueOn: '2026-12-26' }),
+      task('top', { topOn: TODAY }),
+      task('futura', { priority: 1, dueOn: '2026-12-28' }),
+      task('normal'),
+      task('urgente', { priority: 1 }),
+      task('urgenteHoy', { priority: 1, dueOn: TODAY }),
+      task('urgenteVencida', { priority: 1, dueOn: '2026-12-20' }),
+    ]
+    expect(ids(rankTasks(tasks, 'pc', TODAY))).toEqual([
+      'urgenteVencida', 'urgenteHoy', 'urgente', 'vencida', 'top', 'futura', 'normal',
+    ])
   })
 })

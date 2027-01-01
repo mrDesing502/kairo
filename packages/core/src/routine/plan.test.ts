@@ -49,7 +49,7 @@ describe('planDay', () => {
       task('hoy', 10, { dueOn: DAY }),
       task('vencida', 10, { dueOn: '2026-12-20' }),
     ]
-    expect(plan(tasks).pieces.map((each) => each.task.id)).toEqual(['vencida', 'hoy', 'top', 'resto'])
+    expect(plan(tasks).pieces.map((each) => each.task.id)).toEqual(['resto', 'vencida', 'hoy', 'top'])
   })
 
   it('sin duración reserva 50 minutos y lo marca', () => {

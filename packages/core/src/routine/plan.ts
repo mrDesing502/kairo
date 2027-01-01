@@ -41,7 +41,7 @@ export type DayPlan = {
   optional: number
 }
 
-type Input = {
+export type PlanInput = {
   now: Date
   tasks: Task[]
   device: Device
@@ -51,15 +51,18 @@ type Input = {
   logs: TaskLog[]
 }
 
-type Slot = { block: string; from: number; to: number }
+export type Slot = { block: string; from: number; to: number }
 
 const minutesIn = (slots: Slot[]) => slots.reduce((sum, { from, to }) => sum + (to - from) / MINUTE, 0)
 
+/** El primer minuto entero desde `ms`: ahí puede empezar un trozo. */
+export const nextMinute = (ms: number) => Math.ceil(ms / MINUTE) * MINUTE
+
 /** Los pomodoros que quedan desde `now`; los descansos y las reuniones no se tocan. */
-function openSlots({ now, blocks, state }: Input, day: string): { usable: Slot[]; optional: Slot[] } {
+export function openSlots({ now, blocks, state }: PlanInput, day: string): { usable: Slot[]; optional: Slot[] } {
   const { instant, endedFrom } = timeline(day, blocks, state)
   const resume = Math.max(now.getTime(), state.pausedUntil === null ? 0 : Date.parse(state.pausedUntil))
-  const earliest = Math.ceil(resume / MINUTE) * MINUTE
+  const earliest = nextMinute(resume)
   const usable: Slot[] = []
   const optional: Slot[] = []
   for (const block of blocks) {
@@ -83,7 +86,7 @@ function needed(task: Task, logs: TaskLog[]): { minutes: number; basis: PlanBasi
  * Reparte las tareas abiertas de este equipo en los pomodoros que quedan hoy, en el orden de `rankTasks`.
  * Solo reglas fijas: con los mismos datos sale siempre lo mismo. No guarda ni cambia nada.
  */
-export function planDay(input: Input): DayPlan {
+export function planDay(input: PlanInput): DayPlan {
   const { now, tasks, device, logs } = input
   const day = wallClock(now).date
   const { usable, optional } = openSlots(input, day)
