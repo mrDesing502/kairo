@@ -5,6 +5,11 @@ export type Reading = { ok: true; draft: Draft } | { ok: false; message: string 
 
 const MAX_TITLE = 200
 
+/** Órdenes que la app todavía no hace: guardarlas como tarea confundiría. */
+const ONLY_COMPUTER: readonly string[] = ['duracion', 'empezar', 'parar', 'llevo']
+const NOT_HERE =
+  'Cambiar duraciones y medir el tiempo aún solo se puede en la computadora. Para guardarlo como tarea, escribe «anota» delante.'
+
 function recognized(text: string, now: Date): Draft | null {
   const command = parseCommand(text, now)
   return command.kind === 'crear' ? command.draft : null
@@ -17,6 +22,7 @@ function recognized(text: string, now: Date): Draft | null {
 export function interpret(text: string, now: Date, literal = false): Reading | null {
   const clean = text.replace(/\s+/g, ' ').trim()
   if (clean === '') return null
+  if (!literal && ONLY_COMPUTER.includes(parseCommand(clean, now).kind)) return { ok: false, message: NOT_HERE }
   const draft = literal ? null : (recognized(clean, now) ?? recognized(`Anota ${clean}`, now))
   if (draft) return { ok: true, draft }
   if (clean.length > MAX_TITLE) {

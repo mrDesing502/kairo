@@ -214,7 +214,7 @@ select is((select count(*) from public.records where id ~ '^l[0-9]+$'), 200::big
 select is((select count(distinct kind) from public.records), 1::bigint, 'nada inválido se guardó');
 select lives_ok(
   $$select public.push_records((select jsonb_agg(pg_temp.rec('k', p_kind => k)) from unnest(array[
-    'task', 'suggestion', 'event', 'digest', 'settings', 'focus_day', 'focus_pass', 'focus_log']) k))$$,
+    'task', 'suggestion', 'event', 'digest', 'settings', 'focus_day', 'focus_pass', 'focus_log', 'task_log']) k))$$,
   'acepta todos los kinds');
 
 -- pull: orden y límite

@@ -39,3 +39,16 @@ describe('texto a tarea', () => {
     expect(read('a'.repeat(200))?.ok).toBe(true)
   })
 })
+
+describe('duración y tiempo', () => {
+  it('la duración sale del título y se guarda', () => {
+    expect(read('informe 2 horas')).toMatchObject({ ok: true, draft: { title: 'informe', estimateMinutes: 120 } })
+  })
+
+  it.each(['empiezo informe', 'paro', 'cuánto llevo', 'cambia la duración de informe a 30 minutos'])(
+    '«%s» no se guarda como tarea: dice que aún no se puede aquí',
+    (text) => {
+      expect(read(text)).toMatchObject({ ok: false, message: expect.stringContaining('computadora') })
+    },
+  )
+})

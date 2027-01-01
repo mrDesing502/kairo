@@ -1,6 +1,6 @@
 # Kairo para Android
 
-Anota tareas y muestra dónde está cada una: en el teléfono, en la nube o en la Mac. Guarda primero en el teléfono, así que funciona sin internet. Todavía no completa ni edita, y no tiene avisos.
+Anota tareas y muestra dónde está cada una: en el teléfono, en la nube o en la Mac. Guarda primero en el teléfono, así que funciona sin internet. Todavía no completa ni edita, y no tiene avisos. Si escribes cuánto dura («informe 2 horas») lo guarda y lo muestra, pero no lo pregunta ni mide el tiempo: eso es de la computadora.
 
 ## Configurar
 

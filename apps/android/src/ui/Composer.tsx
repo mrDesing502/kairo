@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react'
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native'
 import type { AddResult } from '../add-task'
-import { dueLabel } from '../format'
+import { detailLabel, dueLabel } from '../format'
 import { interpret } from '../interpret'
 import { font, onGradient, type Theme } from '../theme'
 import { GradientButton } from './GradientButton'
@@ -25,6 +25,9 @@ export function Composer({ theme, add, onSaved }: Props) {
   const reading = literal ? null : interpret(text, now)
   const draft = reading?.ok ? reading.draft : null
   const due = draft?.dueOn ? dueLabel(draft.dueOn, draft.dueTime ?? null, now, draft.remindBefore, draft.repeat) : null
+  const detail = detailLabel(due, draft?.estimateMinutes)
+  // Quitar lo reconocido devuelve el texto entero como título: se pierden la fecha y la duración.
+  const removes = !draft?.estimateMinutes ? 'Quitar fecha' : due === null ? 'Quitar duración' : 'Quitar fecha y duración'
 
   function change(next: string) {
     latest.current = next
@@ -53,15 +56,15 @@ export function Composer({ theme, add, onSaved }: Props) {
           {error}
         </Text>
       )}
-      {due !== null && (
+      {detail !== '' && (
         <View style={[styles.chip, { backgroundColor: theme.bar, borderColor: theme.line }]}>
           <Icon name="fecha" color={theme.accent} />
           <Text accessibilityLiveRegion="polite" style={[styles.chipText, { color: theme.ink }]}>
-            {due}
+            {detail}
           </Text>
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="Quitar fecha"
+            accessibilityLabel={removes}
             onPress={() => setLiteral(true)}
             style={({ pressed }) => [styles.remove, pressed && styles.pressed]}
           >

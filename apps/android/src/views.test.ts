@@ -33,6 +33,12 @@ describe('estado y conteos', () => {
     expect(counts).toEqual({ telefono: 3, nube: 1, mac: 1 })
   })
 
+  it('lleva la duración de la tarea', async () => {
+    const store = createMemoryStore()
+    await store.saveLocal(make('informe', { estimateMinutes: 90 }))
+    expect((await loadViews(store)).tasks[0]?.estimateMinutes).toBe(90)
+  })
+
   it('ignora lo que no es una tarea legible', async () => {
     const store = createMemoryStore()
     await store.applyRemote([{ ...make('rara'), fields: { title: 3 }, stamps: { title: clock.tick() } }], 1)

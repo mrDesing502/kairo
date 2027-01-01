@@ -13,6 +13,13 @@ export const NUMBER_WORDS: Readonly<Record<string, number>> = {
 }
 
 // Las frases largas primero, para que «cuarenta y cinco» no se lea como «cuarenta».
-export const NUMBER = `\\d{1,3}|${Object.keys(NUMBER_WORDS).sort((a, b) => b.length - a.length).join('|')}`
+export const WORDS = Object.keys(NUMBER_WORDS).sort((a, b) => b.length - a.length).join('|')
+export const NUMBER = `\\d{1,3}|${WORDS}`
+
+/** «treinta y cinco», «2 horas 30», «como 15»: lo de delante cambia la cantidad, y no se adivina. */
+export const UNSURE = new RegExp(
+  `(?:(?<![\\p{L}\\p{N}])(?:(?:(?:${NUMBER}|veinti\\p{L}+) y|hora|horas|minutos?|min)(?: y)?|ciento|como|unos|unas|casi|menos|mas|otros|o|y|entre|no))$`,
+  'u',
+)
 
 export const toNumber = (word: string): number => NUMBER_WORDS[word] ?? Number(word)

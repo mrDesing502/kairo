@@ -1,6 +1,7 @@
 import { DESCRIBES, extractDue, startsWithDate } from './dates.js'
 import type { TaskFields } from './task.js'
-import { fold, NUMBER, toNumber } from './text.js'
+import { findDuration, readDuration } from './duration.js'
+import { fold, NUMBER, toNumber, UNSURE } from './text.js'
 
 export type FocusAction = 'pausar' | 'terminar' | 'reanudar' | 'dia_libre'
 
@@ -9,6 +10,11 @@ export type Command =
   | { kind: 'siguiente' }
   | { kind: 'listar'; scope: 'hoy' | 'todas' }
   | { kind: 'completar'; query: string }
+  | { kind: 'duracion'; query: string; minutes: number }
+  | { kind: 'empezar'; query: string }
+  /** Sin nombre, `query` va vacía. */
+  | { kind: 'parar'; query: string }
+  | { kind: 'llevo' }
   | { kind: 'enfoque'; action: FocusAction }
   | { kind: 'permiso'; target: string | null; minutes: number; reason: string }
   | { kind: 'avisar'; minutes: number; query: string }
@@ -44,12 +50,6 @@ function skip(phrase: Phrase, pattern: RegExp): { rest: Phrase; match: RegExpExe
 
 const SPAN = `(?:(?<amount>${NUMBER}) (?<unit>minutos?|min|horas?)|(?<half>media hora)|(?<quarter>un cuarto de hora))`
 const MAX_SPAN = 1440
-/** «treinta y cinco», «2 horas 30», «como 15»: lo de delante cambia la cantidad, y no se adivina. */
-const UNSURE = new RegExp(
-  `(?:(?<![\\p{L}\\p{N}])(?:(?:(?:${NUMBER}|veinti\\p{L}+) y|hora|horas|minutos?|min)(?: y)?|ciento|como|unos|unas|casi|menos|mas|otros|o|y|entre|no))$`,
-  'u',
-)
-
 /**
  * Una duración al final de la frase, de 1 a 1440 minutos. `mark` es la palabra que la separa del resto
  * («en», «avísame»); sin ella, lo de delante no puede ser parte de la cantidad.
@@ -174,16 +174,31 @@ function parseCreate(phrase: Phrase, now: Date): Command | 'sin_activacion' | nu
 
   const early = cutEarly(rest)
   if (early) {
-    const { title: raw, ...when } = extractDue(early.rest.text, early.rest.norm, now)
-    const title = cleanTitle(raw)
+    const found = readTask(early.rest, now)
     // Sin hora no hay de qué avisar antes: se lee como si la frase fuera parte del título.
-    if (title !== null && when.dueTime !== null) {
-      return { kind: 'crear', draft: { title, ...when, ...extra, remindBefore: early.minutes } }
+    if (found && found.dueTime !== null) {
+      return { kind: 'crear', draft: { ...found, ...extra, remindBefore: early.minutes } }
     }
   }
-  const { title: raw, ...when } = extractDue(rest.text, rest.norm, now)
+  const found = readTask(rest, now)
+  return found && { kind: 'crear', draft: { ...found, ...extra } }
+}
+
+/** El título, la fecha y la duración de un encargo. `null` si no queda un título. */
+function readTask(phrase: Phrase, now: Date) {
+  const length = findDuration(phrase.text, phrase.norm)
+  if (length) {
+    const { cut } = length
+    const join = (value: string) =>
+      cut ? `${value.slice(0, cut.from).replace(/[\s,;:]+$/, '')}${value.slice(cut.to)}`.trimStart() : value
+    const { title: raw, ...when } = extractDue(join(phrase.text), join(phrase.norm), now)
+    const title = cleanTitle(raw)
+    // Si al quitar la duración no queda nada que hacer, la duración era el título.
+    if (title !== null) return { title, ...when, estimateMinutes: length.minutes }
+  }
+  const { title: raw, ...when } = extractDue(phrase.text, phrase.norm, now)
   const title = cleanTitle(raw)
-  return title === null ? null : { kind: 'crear', draft: { title, ...when, ...extra } }
+  return title === null ? null : { title, ...when }
 }
 
 /** `null` si no queda un título que guardar. */
@@ -245,6 +260,37 @@ function parsePermit({ text, norm }: Phrase): Command | null {
 
 const BEFORE_VERB = /^(?:la tarea(?: de)?[:,]? |de )(?=\p{L}+(?:ar|er|ir)(?:me|te|se|nos|le|les|lo|la|los|las)*(?!\p{L}))/u
 
+const THE_TASK = /^(?:la tarea(?: de)?|de)(?![a-z])/
+const CHANGE = /^(?:cambia(?:r|me)?|pon(?:er|le|me)?) la duracion (?:del |de )?(?<query>.+) (?:a|en) (?<span>.+)$/
+const START_WORK = /^(?:(?:empiezo|empieza|comienzo)(?: con)?|trabajo en)[\s,:]+(?=\S)/
+const STOP_WORK = /^(?:paro|(?:deten|detener|para) la tarea|deja de contar)(?![a-z])/
+
+/** Duración, empezar y parar. `undefined` si la frase no es de estas. */
+function parseTimeOrder(order: Phrase): Command | null | undefined {
+  const { norm } = order
+  const named = (phrase: Phrase) => (skip(phrase, THE_TASK)?.rest ?? phrase)
+
+  const change = CHANGE.exec(norm)?.groups
+  if (change) {
+    const { query = '', span = '' } = change
+    const minutes = readDuration(span)
+    if (minutes === null) return null
+    const end = norm.length - span.length - (norm.slice(0, -span.length).endsWith(' en ') ? 4 : 3)
+    return { kind: 'duracion', query: named(slice(order, end - query.length, end)).text, minutes }
+  }
+
+  const start = START_WORK.exec(norm)
+  if (start) {
+    const query = named(slice(order, start[0].length))
+    return query.norm === '' || query.norm === 'con' ? null : { kind: 'empezar', query: query.text }
+  }
+
+  const stop = skip(order, STOP_WORK)
+  if (!stop) return undefined
+  const query = named(stop.rest)
+  return new RegExp(`^${FOCUS_PHRASE}$`).test(query.norm) ? null : { kind: 'parar', query: query.text }
+}
+
 /** Órdenes que solo valen si son la frase completa. */
 function parseOrder(phrase: Phrase): Command | null {
   const order = bare(phrase)
@@ -260,8 +306,14 @@ function parseOrder(phrase: Phrase): Command | null {
     return { kind: 'listar', scope: 'todas' }
   }
 
+  // Solo lee: también vale como pregunta.
+  if (/^(?:y )?cuanto (?:tiempo )?llevo$/.test(norm)) return { kind: 'llevo' }
+
   // Lo que sigue tiene efectos: una pregunta no es una orden.
   if (/[¿?]/.test(phrase.text)) return null
+
+  const time = parseTimeOrder(order)
+  if (time !== undefined) return time
 
   const focus = FOCUS_ACTIONS.find(([, pattern]) => pattern.test(norm))
   if (focus) return { kind: 'enfoque', action: focus[0] }

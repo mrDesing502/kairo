@@ -50,7 +50,26 @@ Pendiente:
 
 ## Fase 2: Planificador y agentes propios
 
-- [ ] Planificador: preguntas al crear, jornada, propuesta de Claude, reparto en bloques, reajuste y registro del tiempo real.
+### Tarea 5: Duración y tiempo real — `feature/duracion-y-tiempo-real`
+
+- [x] Se puede escribir cuánto dura («anota informe 2 horas»), Kairo lo pregunta si no se dijo, se puede cambiar, y «empiezo», «paro» y «cuánto llevo» miden el tiempo real.
+
+Límites: solo se entiende la duración al final o seguida de la fecha u hora, de 1 a 1440 minutos; ante la duda («unos 30 minutos», «1 o 2 horas», «cada 2 horas») no se adivina. Con «de» («reunión de 2 horas») el título se deja entero, y un nombre como «farmacia 24 horas» se leería como duración. Se cuenta una tarea a la vez por equipo y solo con Kairo abierto: al cerrarlo se corta y al volver no corre nada. No cuentan pausas, descansos, reuniones, el enfoque en pausa ni un permiso sin destino; un hueco de más de 2 minutos (equipo suspendido o una orden muy larga) tampoco. El total suma todos los equipos, aunque se solapen. La app Android muestra y guarda la duración, pero no pregunta ni mide. Los equipos sin esta versión apartan los registros de tiempo, y la nube necesita la migración nueva antes de sincronizarlos. Probado con pruebas automáticas, reloj simulado y la CLI en local; falta el teléfono y el tablero real.
+
+### Tarea 6: Reparto en bloques
+
+- [ ] `/plan`: qué tarea va en cada bloque y qué no cabe; sin duración usa 50 min y se marca «sin estimar»; reglas fijas.
+
+### Tarea 7: Reajuste
+
+- [ ] Por atraso, reunión o algo urgente.
+
+### Tarea 8: Propuesta de Claude
+
+- [ ] Duraciones, dividir tareas y orden; se acepta o se descarta.
+
+### Agentes
+
 - [ ] Agentes Planificador y Flujo de trabajo, llamados sin comandos. Kairo los dirige con reglas fijas, uno a la vez, y Opus solo con permiso.
 
 ## Fase 3: Rutinas y memoria
