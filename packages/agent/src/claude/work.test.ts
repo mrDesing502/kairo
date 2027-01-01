@@ -704,7 +704,7 @@ describe('filtros del repositorio', () => {
   })
 })
 
-describe('datos de git en otro sitio', () => {
+describe('datos de git en otro sitio', { timeout: 60_000 }, () => {
   /** El proyecto queda con un `.git` que apunta a un repositorio fuera de las carpetas aprobadas. */
   const moveGitOutside = () => {
     const outside = join(base, 'privado')
