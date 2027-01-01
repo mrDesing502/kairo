@@ -4,6 +4,7 @@ import {
   type History,
   type LocalState,
   type Notifier,
+  type PlannerModel,
   type runClaude,
   type SessionKey,
 } from '@kairo/agent'
@@ -64,7 +65,7 @@ export type AppDeps = {
   clock: Clock
   cloud: Cloud | null
   queue: OrderQueue | null
-  /** Claude para `/plan proponer`; `null` o sin valor: aquí no se le llama. */
+  /** Claude para proponer y dividir; `null` o sin valor: aquí no se le llama. */
   planner?: typeof runClaude | null
   /** Muestra algo antes de que llegue la respuesta. */
   announce?: (text: string) => void
@@ -96,11 +97,12 @@ export type AppDeps = {
 /** `hidden`: la siguiente línea no debe verse al escribirla. */
 export type Reply = { text: string; hidden?: boolean; exit?: boolean }
 
-type Action = 'completar' | 'archivar' | 'empezar' | { posponer: Delay } | { avisar: number } | { duracion: number }
+type Action = 'completar' | 'archivar' | 'empezar' | { posponer: Delay } | { avisar: number } | { duracion: number } | { dividir: PlannerModel }
 
 const whichQuestion = (action: Action) => {
   if (typeof action === 'string') return `¿Cuál quieres ${action}?`
   if ('duracion' in action) return '¿A cuál le cambio la duración?'
+  if ('dividir' in action) return '¿Cuál quieres dividir?'
   return 'posponer' in action ? '¿Cuál quieres posponer?' : '¿De cuál quieres que te avise antes?'
 }
 
@@ -128,6 +130,8 @@ const HELP = `Escribe lo que necesites, por ejemplo:
   anota informe 2 horas (si no dices cuánto, pregunto) · cambia la duración de informe a 30 minutos
   empiezo informe · cuánto llevo · paro
   anota sacar la basura cada lunes a las 7 de la noche (también: cada día, cada mes el 5)
+  organiza mi día · me atrasé · ayúdame a planear mi día
+  divide el informe en partes (al proponer o dividir puedes añadir «con Opus»)
 Comandos: /entrar /sync /estado /lista /archivar <texto> /ayuda /salir
 Horario: /horario [25/5|50/10] · /enfoque [aceptar]
 Rutina: /iniciar-dia · /prioridades · /plan [reajustar] · /plan proponer · /cierre
@@ -243,7 +247,8 @@ export function createApp(deps: AppDeps) {
   const SECRET: Question['kind'][] = ['clave', 'clave-nueva', 'clave-repetida', 'clave-comando', 'clave-sesion']
 
   const planDeps = { store, local, device, now }
-  const proposals = createProposalCommands({ ...planDeps, clock, newId, syncLater, planner, announce })
+  const working = () => work?.busy() ?? false
+  const proposals = createProposalCommands({ ...planDeps, clock, newId, syncLater, planner, announce, busy: working })
 
   /** Lo que pasa cada 30 segundos: el enfoque real, los recordatorios y el aviso de reajuste. */
   async function beat(): Promise<string[]> {
@@ -257,17 +262,21 @@ export function createApp(deps: AppDeps) {
     return [...notices, ...(await planNotice(planDeps).catch(() => []))]
   }
 
-  async function planCommand(argument: string): Promise<string> {
+  async function planCommand(argument: string, model: PlannerModel = 'sonnet'): Promise<string> {
     const verb = argument.toLowerCase()
     if (verb !== '' && verb !== 'reajustar' && verb !== 'proponer') return 'Usa /plan, /plan reajustar o /plan proponer.'
     const { tasks, warning } = await loadTasks()
     if (verb === 'proponer') {
-      const { text, ask } = await proposals.propose()
-      if (ask) question = ask
-      return `${text}${warning}`
+      return `${proposed(await proposals.propose(model))}${warning}`
     }
     const text = verb === '' ? await showPlan(tasks, planDeps) : await readjustPlan(tasks, planDeps)
     return `${text}${warning}`
+  }
+
+  /** Guarda la pregunta que dejó el planificador. */
+  function proposed({ text, ask }: { text: string; ask?: ProposalQuestion }): string {
+    if (ask) question = ask
+    return text
   }
 
   async function workCommand(argument: string): Promise<string> {
@@ -344,6 +353,7 @@ export function createApp(deps: AppDeps) {
     if (!task || !isOpen(task)) return 'Esa tarea ya no está pendiente.'
     if (typeof action !== 'string') {
       if ('duracion' in action) return setDuration(task, action.duracion)
+      if ('dividir' in action) return proposed(await proposals.divide(id, action.dividir))
       return 'posponer' in action ? snooze(task, action.posponer) : remindEarly(task, action.avisar)
     }
     if (action === 'empezar') return timer.start(task)
@@ -612,6 +622,13 @@ export function createApp(deps: AppDeps) {
         return choose({ avisar: parsed.minutes }, parsed.query)
       case 'posponer':
         return postpone(parsed, line)
+      case 'planificar': {
+        const argument = { repartir: '', reajustar: 'reajustar', proponer: 'proponer' }[parsed.action]
+        return planCommand(argument, parsed.opus ? 'opus' : 'sonnet')
+      }
+      case 'dividir':
+        // Antes de preguntar cuál: sin Claude no hay nada que dividir.
+        return proposals.unavailable() ?? choose({ dividir: parsed.opus ? 'opus' : 'sonnet' }, parsed.query)
       case 'desconocido':
         return unknown(line)
     }
@@ -664,10 +681,10 @@ export function createApp(deps: AppDeps) {
         const text = await routine.answer(pending, line)
         return text === null ? null : { text }
       }
-      case 'propuesta': {
+      case 'propuesta':
+      case 'opus': {
         const reply = await proposals.answer(pending, line)
-        if (reply?.ask) question = reply.ask
-        return reply && { text: reply.text }
+        return reply && { text: proposed(reply) }
       }
       case 'guardar':
         if (/^(s|si|sí)$/i.test(line)) return { text: await create({ title: pending.title }) }

@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { createApp, type Cloud } from './app.js'
 
 const KEY = 'plan.reference'
-const ACCEPT = 'Para aceptarlo: /plan reajustar'
+const ACCEPT = 'Para aceptarlo: di «reajusta mi día» (o /plan reajustar)'
 
 /** Lunes 28 de diciembre a la hora de Guatemala dada. */
 const at = (time: string) => new Date(`2026-12-28T${time}:00.000-06:00`)

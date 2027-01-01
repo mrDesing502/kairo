@@ -6,17 +6,19 @@ function setup(sweep = async () => {}) {
   const log: string[] = []
   let note: (entry: HistoryEntry) => void = () => {}
   let built = 0
+  let working = false
   const control = createWorkControl({
     sweep,
     build(listen) {
       note = listen
       const n = (built += 1)
-      return { start: () => void log.push(`start ${n}`), stop: async () => void log.push(`stop ${n}`) }
+      return { start: () => void log.push(`start ${n}`), stop: async () => void log.push(`stop ${n}`), busy: () => working }
     },
   })
   const add = (action: string, outcome: string) =>
     note({ at: '2026-12-28T00:00:00.000Z', orderId: 'abcdef12-0000-4000-8000-000000000000', action, target: 'trabajo', outcome })
-  return { control, log, add }
+  const occupy = (value: boolean) => (working = value)
+  return { control, log, add, occupy }
 }
 
 describe('control del ejecutor', () => {
@@ -53,6 +55,16 @@ describe('control del ejecutor', () => {
     await control.stop()
     control.start()
     expect([swept, log.filter((each) => each.startsWith('start')).length]).toEqual([1, 2])
+  })
+
+  it('está ocupado solo si su ejecutor lo está', async () => {
+    const { control, occupy } = setup()
+    occupy(true)
+    expect(control.busy()).toBe(false)
+    control.start()
+    expect(control.busy()).toBe(true)
+    await control.pause()
+    expect(control.busy()).toBe(false)
   })
 
   it('avisa cuando una orden espera aprobación o termina, una sola vez', () => {

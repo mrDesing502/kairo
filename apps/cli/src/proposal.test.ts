@@ -20,6 +20,7 @@ const at = (time: string, day = '28') => new Date(`2026-12-${day}T${time}:00.000
 type Answer = { durations?: unknown[]; splits?: unknown[]; order?: number[] }
 
 function setup({ time = '06:00', planner = true, device = 'pc' as Device } = {}) {
+  let working = false
   let now = at(time)
   let ids = 0
   const store = createMemoryStore()
@@ -40,6 +41,15 @@ function setup({ time = '06:00', planner = true, device = 'pc' as Device } = {})
     now: () => now,
     newId: () => `id-${String((ids += 1)).padStart(3, '0')}`,
     planner: planner ? run : null,
+    work: {
+      start: () => {},
+      pause: async () => {},
+      resume: () => {},
+      stop: async () => {},
+      status: () => '',
+      notices: () => [],
+      busy: () => working,
+    },
     announce: (text) => void announced.push(text),
   })
   const say = async (line: string) => (await app.handle(line)).text
@@ -73,7 +83,13 @@ function setup({ time = '06:00', planner = true, device = 'pc' as Device } = {})
     await store.saveLocal(log as unknown as AnyRec)
   }
   const moveTo = (next: Date) => (now = next)
-  return { say, arrive, claude, fail, tasks, find, edit, measure, moveTo, store, saved, run, announced, app }
+  const occupy = (value: boolean) => (working = value)
+  /** La respuesta de Claude al dividir una sola tarea. */
+  const split = (list: unknown[] = parts) => {
+    reply = { ok: true, text: '', data: { parts: list } }
+  }
+  const models = () => run.mock.calls.map(([options]) => options.model)
+  return { say, occupy, split, models, arrive, claude, fail, tasks, find, edit, measure, moveTo, store, saved, run, announced, app }
 }
 
 const parts = [
@@ -233,7 +249,7 @@ describe('CLI · /plan proponer', () => {
     ['limite', 'detalle limite. No cambié nada; /plan sigue funcionando.'],
     ['sin_sesion', 'detalle sin_sesion. No cambié nada; /plan sigue funcionando.'],
     ['cancelado', 'Claude tardó más de 60 s y lo cancelé. No cambié nada; /plan sigue funcionando.'],
-    ['error', 'detalle error. No cambié nada; /plan sigue funcionando.'],
+    ['error', 'detalle error. No cambié nada; /plan sigue funcionando.\n¿Lo intento una vez con Opus? (s/n)'],
   ] as const)('si Claude falla (%s) no cambia nada', async (reason, expected) => {
     const kairo = setup()
     await kairo.arrive('a')
@@ -250,6 +266,201 @@ describe('CLI · /plan proponer', () => {
       await kairo.arrive('a')
       expect(await kairo.say('/plan proponer')).toBe('Aquí no puedo preguntar a Claude (teléfono o --ahora). /plan sigue funcionando.')
       expect(kairo.run).not.toHaveBeenCalled()
+    }
+  })
+})
+
+const OPUS = '¿Lo intento una vez con Opus? (s/n)'
+const NOT_HERE = 'Aquí no puedo preguntar a Claude (teléfono o --ahora). /plan sigue funcionando.'
+const BUSY = 'Este equipo está ocupado ejecutando una orden: prueba cuando termine. No cambié nada.'
+
+describe('CLI · el planificador sin comandos', () => {
+  it.each([
+    ['organiza mi día', '/plan'],
+    ['me atrasé', '/plan reajustar'],
+    ['ayúdame a planear mi día', '/plan proponer'],
+  ])('«%s» hace lo mismo que %s', async (phrase, command) => {
+    const answers: string[] = []
+    for (const line of [phrase, command]) {
+      const kairo = setup()
+      await kairo.arrive('a')
+      await kairo.arrive('b')
+      // Con un plan ya pedido, reajustar tiene qué comparar.
+      await kairo.say('/plan')
+      kairo.claude({ durations: [], order: [2, 1] })
+      answers.push(await kairo.say(line))
+    }
+    expect(answers[0]).toBe(answers[1])
+  })
+
+  it('repartir y reajustar no llaman a Claude ni se bloquean con el ejecutor ocupado', async () => {
+    const kairo = setup()
+    await kairo.arrive('a')
+    kairo.occupy(true)
+    expect(await kairo.say('organiza mi día')).toContain('Plan de hoy:')
+    expect(await kairo.say('voy tarde')).toContain('Plan de hoy:')
+    expect(kairo.run).not.toHaveBeenCalled()
+  })
+
+  it('«divide» pide solo esa tarea, y nada cambia hasta el «sí»', async () => {
+    const kairo = setup()
+    await kairo.arrive('correo')
+    await kairo.arrive('Terminar el informe', { notes: 'NOTA PRIVADA' })
+    kairo.split()
+    expect(await kairo.say('divide el informe en partes')).toBe(
+      [
+        'Propuesta de Claude (nada cambia hasta que respondas):',
+        '  1. «Terminar el informe»: dividir en 2 (la original se archiva)',
+        '     - índice · 30 min',
+        '     - borrador · 40 min',
+        'Responde «sí» para dividirla o «no» para descartar.',
+      ].join('\n'),
+    )
+    const prompt = kairo.run.mock.calls[0]?.[0].prompt ?? ''
+    expect(prompt).not.toContain('correo')
+    expect(prompt).not.toContain('NOTA')
+    expect(kairo.models()).toEqual(['sonnet'])
+    expect(await kairo.tasks()).toHaveLength(2)
+    expect(await kairo.say('sí')).toContain('«Terminar el informe»: dividida en 2; la original quedó archivada')
+    expect((await kairo.find('Terminar el informe')).fields.status).toBe('archivada')
+    expect((await kairo.find('índice')).fields.notes).toBe('NOTA PRIVADA')
+  })
+
+  it('«no» no cambia nada', async () => {
+    const kairo = setup()
+    await kairo.arrive('informe')
+    kairo.split()
+    await kairo.say('divide el informe')
+    const before = JSON.stringify(await kairo.tasks())
+    expect(await kairo.say('no')).toBe('Descarté la propuesta. No cambié nada.')
+    expect(JSON.stringify(await kairo.tasks())).toBe(before)
+  })
+
+  it('con varias coincidencias pregunta cuál; sin ninguna lo dice', async () => {
+    const kairo = setup()
+    await kairo.arrive('informe')
+    await kairo.arrive('Terminar el informe')
+    kairo.split()
+    expect(await kairo.say('divide el informe')).toMatch(/^¿Cuál quieres dividir\? Escribe el número\./)
+    expect(kairo.run).not.toHaveBeenCalled()
+    expect(await kairo.say('2')).toContain('«Terminar el informe»: dividir en 2')
+    expect(await kairo.say('sí')).toContain('dividida en 2')
+    expect((await kairo.find('informe')).fields.status).toBe('pendiente')
+    expect(await kairo.say('divide la mudanza')).toBe('No encontré ninguna tarea con «la mudanza».')
+    expect(kairo.run).toHaveBeenCalledTimes(1)
+  })
+
+  it('una que se repite o ya tiene tiempo medido no llama a Claude', async () => {
+    const kairo = setup()
+    await kairo.arrive('semanal', { dueOn: '2026-12-28', repeat: { every: 'semana' } })
+    await kairo.arrive('informe')
+    await kairo.measure('informe', 10)
+    expect(await kairo.say('divide semanal')).toBe('«semanal» se repite: no la divido.')
+    expect(await kairo.say('divide el informe')).toBe('«informe» ya tiene tiempo medido: no la divido.')
+    expect(kairo.run).not.toHaveBeenCalled()
+  })
+
+  it('sin una división válida lo dice y no ofrece Opus', async () => {
+    const kairo = setup()
+    await kairo.arrive('informe')
+    kairo.split([])
+    expect(await kairo.say('divide el informe')).toBe('Claude no propuso una división válida. No cambié nada.')
+    expect(await kairo.say('sí')).toContain('No entendí')
+  })
+
+  it('en simulación o en el teléfono tampoco divide', async () => {
+    for (const kairo of [setup({ planner: false }), setup({ device: 'telefono' })]) {
+      await kairo.arrive('informe')
+      expect(await kairo.say('divide el informe')).toBe(NOT_HERE)
+      expect(await kairo.say('propón un plan con Opus')).toBe(NOT_HERE)
+      expect(kairo.run).not.toHaveBeenCalled()
+    }
+  })
+
+  it('con el ejecutor ocupado no llama a Claude', async () => {
+    const kairo = setup()
+    await kairo.arrive('informe')
+    kairo.occupy(true)
+    for (const line of ['propón un plan', '/plan proponer', 'divide el informe', 'divide el informe con Opus']) {
+      expect(await kairo.say(line)).toBe(BUSY)
+    }
+    expect(kairo.run).not.toHaveBeenCalled()
+  })
+
+  it('«con Opus» usa Opus solo en esa llamada y, si falla, no lo vuelve a ofrecer', async () => {
+    const kairo = setup()
+    await kairo.arrive('informe')
+    kairo.fail('error')
+    expect(await kairo.say('propón un plan con Opus')).toBe('detalle error. No cambié nada; /plan sigue funcionando.')
+    expect(await kairo.say('divide el informe con Opus')).not.toContain(OPUS)
+    kairo.claude({})
+    await kairo.say('propón un plan')
+    expect(kairo.models()).toEqual(['opus', 'opus', 'sonnet'])
+  })
+
+  it.each(['/plan proponer', 'divide el informe'])('tras un error de Sonnet en «%s» ofrece Opus una sola vez', async (line) => {
+    const kairo = setup()
+    await kairo.arrive('informe')
+    kairo.fail('error')
+    expect(await kairo.say(line)).toBe(`detalle error. No cambié nada; /plan sigue funcionando.\n${OPUS}`)
+    expect(await kairo.say('sí')).toBe('detalle error. No cambié nada; /plan sigue funcionando.')
+    expect(await kairo.say('sí')).toContain('No entendí')
+    expect(kairo.models()).toEqual(['sonnet', 'opus'])
+  })
+
+  it('con «sí» reintenta la división con Opus y el permiso no se guarda', async () => {
+    const kairo = setup()
+    await kairo.arrive('informe')
+    kairo.fail('error')
+    await kairo.say('divide el informe')
+    kairo.split()
+    expect(await kairo.say('s')).toContain('«informe»: dividir en 2')
+    expect(await kairo.say('sí')).toContain('dividida en 2')
+    expect(kairo.models()).toEqual(['sonnet', 'opus'])
+    expect(kairo.announced).toEqual(['Preguntando a Claude…', 'Preguntando a Claude (Opus)…'])
+    await kairo.arrive('tesis')
+    await kairo.say('divide la tesis')
+    expect(kairo.models()).toEqual(['sonnet', 'opus', 'sonnet'])
+  })
+
+  it('«no» a Opus no llama; otra línea es una orden nueva', async () => {
+    const kairo = setup()
+    await kairo.arrive('informe')
+    kairo.fail('error')
+    await kairo.say('propón un plan')
+    expect(await kairo.say('no')).toBe('No cambié nada.')
+    await kairo.say('propón un plan')
+    expect(await kairo.say('qué sigue')).toContain('Sigue: informe')
+    expect(await kairo.say('sí')).toContain('No entendí')
+    expect(kairo.models()).toEqual(['sonnet', 'sonnet'])
+  })
+
+  it.each(['limite', 'sin_sesion', 'cancelado'] as const)('con %s no ofrece Opus', async (reason) => {
+    const kairo = setup()
+    await kairo.arrive('informe')
+    kairo.fail(reason)
+    expect(await kairo.say('divide el informe')).not.toContain(OPUS)
+    expect(await kairo.say('propón un plan')).not.toContain(OPUS)
+  })
+
+  it('al aceptar Opus vuelve a leer las tareas y mira si el equipo está ocupado', async () => {
+    const kairo = setup()
+    await kairo.arrive('informe')
+    kairo.fail('error')
+    await kairo.say('divide el informe')
+    await kairo.edit('informe', { status: 'archivada' })
+    expect(await kairo.say('sí')).toBe('Esa tarea ya no está abierta. No cambié nada.')
+    await kairo.edit('informe', { status: 'pendiente' })
+    await kairo.say('divide el informe')
+    kairo.occupy(true)
+    expect(await kairo.say('sí')).toBe(BUSY)
+    expect(kairo.models()).toEqual(['sonnet', 'sonnet'])
+  })
+
+  it('la ayuda menciona las frases', async () => {
+    const help = await setup().say('/ayuda')
+    for (const phrase of ['organiza mi día', 'me atrasé', 'ayúdame a planear', 'divide el informe', 'con Opus']) {
+      expect(help).toContain(phrase)
     }
   })
 })

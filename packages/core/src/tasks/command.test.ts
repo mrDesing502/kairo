@@ -446,3 +446,62 @@ describe('tareas que se repiten', () => {
     expect(parseCommand('Anota cada lunes', NOW)).toEqual(desconocido('Anota cada lunes'))
   })
 })
+
+describe('planificador sin comandos', () => {
+  const plan = (action: Extract<Command, { kind: 'planificar' }>['action'], opus = false): Command => ({
+    kind: 'planificar',
+    action,
+    opus,
+  })
+  const divide = (query: string, opus = false): Command => ({ kind: 'dividir', query, opus })
+
+  check([
+    ['organiza mi día', plan('repartir')],
+    ['Planea mi día.', plan('repartir')],
+    ['planifica mi dia', plan('repartir')],
+    ['organizar el día', plan('repartir')],
+    ['planear mi día de hoy', plan('repartir')],
+    ['Kairo, organiza mi día, por favor', plan('repartir')],
+    ['reajusta mi día', plan('reajustar')],
+    ['reajusta el plan', plan('reajustar')],
+    ['me atrasé', plan('reajustar')],
+    ['voy atrasado', plan('reajustar')],
+    ['Voy atrasada.', plan('reajustar')],
+    ['voy tarde', plan('reajustar')],
+    ['ayúdame a planear', plan('proponer')],
+    ['ayúdame a planear mi día', plan('proponer')],
+    ['propón un plan', plan('proponer')],
+    ['propónme un plan', plan('proponer')],
+    ['propón un plan con Opus', plan('proponer', true)],
+    ['ayúdame a planear mi día, con Opus.', plan('proponer', true)],
+    ['divide el informe en partes', divide('el informe')],
+    ['Divide el informe', divide('el informe')],
+    ['divide la tarea informe anual en partes', divide('informe anual')],
+    ['divide el informe en partes con Opus', divide('el informe', true)],
+    ['divide el informe con opus', divide('el informe', true)],
+  ])
+
+  check(
+    [
+      '¿organiza mi día?',
+      'me atrasé?',
+      '¿divide el informe?',
+      'organiza mi día mañana',
+      'organiza mi escritorio',
+      'organiza mi día con Opus',
+      'me atrasé con Opus',
+      'voy tarde a la reunión',
+      'me atrasé con el informe',
+      'propón un plan de negocios',
+      'ayúdame a planear la boda',
+      'divide',
+      'divide en partes',
+      'divide el informe en partes iguales',
+    ].map((text): [string, Command] => [text, desconocido(text)]),
+  )
+
+  check([
+    ['anota organiza mi día', crear('organiza mi día')],
+    ['anota divide el informe', crear('divide el informe')],
+  ])
+})

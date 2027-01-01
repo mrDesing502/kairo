@@ -1,4 +1,4 @@
-import { proposePlan, type runClaude } from '@kairo/agent'
+import { proposePlan, proposeSplit, type PlannerModel, type PlanProposal, type runClaude } from '@kairo/agent'
 import {
   durationText,
   editTask,
@@ -7,7 +7,9 @@ import {
   readChoice,
   splitTask,
   stillApplies,
+  isOpen,
   taskLogSchema,
+  taskMillis,
   taskSchema,
   wallClock,
   type AnyRec,
@@ -17,7 +19,12 @@ import {
 } from '@kairo/core'
 import { planAfterChanges, planOrder, savePlanOrder, type PlanDeps } from './plan.js'
 
-export type ProposalQuestion = { kind: 'propuesta'; changes: ProposedChange[] }
+/** Lo que se le pide a Claude, para poder repetirlo con Opus. */
+type ClaudeRequest = { action: 'proponer' } | { action: 'dividir'; id: string }
+
+export type ProposalQuestion = { kind: 'propuesta'; changes: ProposedChange[] } | { kind: 'opus'; request: ClaudeRequest }
+
+type ProposalReply = { text: string; ask?: ProposalQuestion }
 
 type Deps = PlanDeps & {
   clock: Clock
@@ -26,9 +33,14 @@ type Deps = PlanDeps & {
   /** `null`: aquí no se llama a Claude. */
   planner: typeof runClaude | null
   announce?: (text: string) => void
+  /** El ejecutor de este equipo está con una orden: Claude, uno a la vez. */
+  busy: () => boolean
 }
 
 const UNCHANGED = 'No cambié nada; /plan sigue funcionando.'
+const NOT_HERE = 'Aquí no puedo preguntar a Claude (teléfono o --ahora). /plan sigue funcionando.'
+const BUSY = 'Este equipo está ocupado ejecutando una orden: prueba cuando termine. No cambié nada.'
+const OFFER_OPUS = '¿Lo intento una vez con Opus? (s/n)'
 
 function changeLines(change: ProposedChange, number: number): string[] {
   const head = `  ${number}. `
@@ -50,7 +62,7 @@ function changeLines(change: ProposedChange, number: number): string[] {
 }
 
 export function createProposalCommands(deps: Deps) {
-  const { store, device, now, clock, newId, syncLater, planner, announce } = deps
+  const { store, device, now, clock, newId, syncLater, planner, announce, busy } = deps
 
   const loadTasks = async (): Promise<Task[]> =>
     (await store.list('task')).flatMap((record) => taskSchema.safeParse(record).data ?? [])
@@ -98,41 +110,84 @@ export function createProposalCommands(deps: Deps) {
     return [...summary, await planAfterChanges(await loadTasks(), deps)].filter(Boolean).join('\n')
   }
 
-  return {
-    async propose(): Promise<{ text: string; ask?: ProposalQuestion }> {
-      if (!planner || device === 'telefono') {
-        return { text: 'Aquí no puedo preguntar a Claude (teléfono o --ahora). /plan sigue funcionando.' }
-      }
-      const tasks = await loadTasks()
-      const day = wallClock(now()).date
-      const all = planQueue(tasks, device, day, await planOrder(deps))
-      if (all.length === 0) return { text: 'No hay tareas abiertas para proponer.' }
-      announce?.('Preguntando a Claude…')
-      const request = {
-        queue: all.slice(0, PROPOSAL_MAX_TASKS),
-        done: tasks.filter((task) => task.fields.status === 'hecha'),
-        logs: await loadLogs(),
-        device,
-        day,
-      }
-      const result = await proposePlan(request, planner)
-      if (!result.ok) {
-        const detail = result.reason === 'cancelado' ? 'Claude tardó más de 60 s y lo cancelé.' : result.detail
-        return { text: `${detail} ${UNCHANGED}` }
-      }
-      const cut = all.length > PROPOSAL_MAX_TASKS ? `\nSolo le mandé las primeras ${PROPOSAL_MAX_TASKS} de ${all.length} tareas.` : ''
-      const { changes } = result
-      if (changes.length === 0) return { text: `Claude no propone cambios.${cut}` }
-      const text = [
-        'Propuesta de Claude (nada cambia hasta que respondas):',
-        ...changes.flatMap((change, index) => changeLines(change, index + 1)),
-        `Responde «sí» para todo, «1,3» para solo esos o «no» para descartar.${cut}`,
-      ]
-      return { text: text.join('\n'), ask: { kind: 'propuesta', changes } }
-    },
+  /** `null` si desde aquí se puede preguntar a Claude. */
+  const claude = device === 'telefono' ? null : planner
+  const unavailable = (): string | null => (claude ? null : NOT_HERE)
 
-    /** `null` si la línea no contesta: la propuesta se descarta y la línea es una orden nueva. */
-    async answer({ changes }: ProposalQuestion, line: string): Promise<{ text: string; ask?: ProposalQuestion } | null> {
+  function asking(model: PlannerModel) {
+    announce?.(model === 'opus' ? 'Preguntando a Claude (Opus)…' : 'Preguntando a Claude…')
+  }
+
+  /** Opus se ofrece solo si Sonnet falló por un error: con límite o sin sesión tampoco respondería. */
+  function failed(result: Extract<PlanProposal, { ok: false }>, request: ClaudeRequest, model: PlannerModel): ProposalReply {
+    const detail = result.reason === 'cancelado' ? 'Claude tardó más de 60 s y lo cancelé.' : result.detail
+    const text = `${detail} ${UNCHANGED}`
+    if (model === 'opus' || result.reason !== 'error') return { text }
+    return { text: `${text}\n${OFFER_OPUS}`, ask: { kind: 'opus', request } }
+  }
+
+  function proposal(changes: ProposedChange[], choices: string): ProposalReply {
+    const text = [
+      'Propuesta de Claude (nada cambia hasta que respondas):',
+      ...changes.flatMap((change, index) => changeLines(change, index + 1)),
+      choices,
+    ]
+    return { text: text.join('\n'), ask: { kind: 'propuesta', changes } }
+  }
+
+  async function propose(model: PlannerModel): Promise<ProposalReply> {
+    if (!claude) return { text: NOT_HERE }
+    const tasks = await loadTasks()
+    const day = wallClock(now()).date
+    const all = planQueue(tasks, device, day, await planOrder(deps))
+    if (all.length === 0) return { text: 'No hay tareas abiertas para proponer.' }
+    if (busy()) return { text: BUSY }
+    asking(model)
+    const request = {
+      queue: all.slice(0, PROPOSAL_MAX_TASKS),
+      done: tasks.filter((task) => task.fields.status === 'hecha'),
+      logs: await loadLogs(),
+      device,
+      day,
+    }
+    const result = await proposePlan(request, claude, { model })
+    if (!result.ok) return failed(result, { action: 'proponer' }, model)
+    const cut = all.length > PROPOSAL_MAX_TASKS ? `\nSolo le mandé las primeras ${PROPOSAL_MAX_TASKS} de ${all.length} tareas.` : ''
+    const { changes } = result
+    if (changes.length === 0) return { text: `Claude no propone cambios.${cut}` }
+    return proposal(changes, `Responde «sí» para todo, «1,3» para solo esos o «no» para descartar.${cut}`)
+  }
+
+  async function divide(id: string, model: PlannerModel): Promise<ProposalReply> {
+    if (!claude) return { text: NOT_HERE }
+    const task = (await loadTasks()).find((each) => each.id === id)
+    if (!task || !isOpen(task)) return { text: 'Esa tarea ya no está abierta. No cambié nada.' }
+    const { title, repeat } = task.fields
+    if (repeat) return { text: `«${title}» se repite: no la divido.` }
+    const logs = await loadLogs()
+    if (taskMillis(logs, id) > 0) return { text: `«${title}» ya tiene tiempo medido: no la divido.` }
+    if (busy()) return { text: BUSY }
+    asking(model)
+    const result = await proposeSplit({ task, logs, device, day: wallClock(now()).date }, claude, { model })
+    if (!result.ok) return failed(result, { action: 'dividir', id }, model)
+    if (result.changes.length === 0) return { text: 'Claude no propuso una división válida. No cambié nada.' }
+    return proposal(result.changes, 'Responde «sí» para dividirla o «no» para descartar.')
+  }
+
+  return {
+    unavailable,
+    propose,
+    divide,
+
+    /** `null` si la línea no contesta: la pregunta se descarta y la línea es una orden nueva. */
+    async answer(pending: ProposalQuestion, line: string): Promise<ProposalReply | null> {
+      if (pending.kind === 'opus') {
+        const { request } = pending
+        if (/^(n|no)[.!]?$/i.test(line)) return { text: 'No cambié nada.' }
+        if (!/^(s|si|sí)[.!]?$/i.test(line)) return null
+        return request.action === 'proponer' ? propose('opus') : divide(request.id, 'opus')
+      }
+      const { changes } = pending
       const choice = readChoice(line, changes.length)
       if (choice === null) return null
       if (choice === 'descartar') return { text: 'Descarté la propuesta. No cambié nada.' }
