@@ -62,11 +62,15 @@ Límites: solo se entiende la duración al final o seguida de la fecha u hora, d
 
 Reparte todas las tareas abiertas de este equipo en los pomodoros que quedan desde ahora, en el orden de «¿qué sigue?». Una tarea larga se parte en varios pomodoros y, si no cabe toda, dice cuánto falta. Descuenta el tiempo ya medido; si ya gastó lo estimado, reserva otros 50 min y lo avisa. Respeta reuniones, pausas, día libre y bloque terminado; el opcional solo cuenta si se aceptó. No deja trozos de menos de 10 min, salvo para terminar una tarea.
 
-Límites: se calcula al pedirlo y no se guarda, así que no avisa si algo cambia (tarea 7). La hora de una tarea no le reserva ese hueco: solo avisa si terminaría después. La próxima vez de una tarea que se repite no se adelanta a hoy. Una tarea de «cualquiera» sale en el plan de cada equipo. Solo en la CLI.
+Límites: se calcula al pedirlo; lo que se vio queda como referencia en este equipo y, si algo cambia, se avisa (tarea 7). La hora de una tarea no le reserva ese hueco: solo avisa si terminaría después. La próxima vez de una tarea que se repite no se adelanta a hoy. Una tarea de «cualquiera» sale en el plan de cada equipo. Solo en la CLI.
 
-### Tarea 7: Reajuste
+### Tarea 7: Reajuste — `feature/reajuste-del-plan`
 
-- [ ] Por atraso, reunión o algo urgente.
+- [x] Por atraso, reunión o algo urgente.
+
+Tras `/plan`, Kairo avisa en la terminal si una tarea sigue abierta 10 min después de su final previsto, si quedan 10 min o más de enfoque menos de lo previsto (reunión, pausa, bloque terminado, día libre u horario) o si aparece algo urgente. El aviso junta los motivos nuevos y dice qué cambiaría; `/plan reajustar` lo acepta. No cambia ninguna tarea y son reglas fijas, sin Claude. Además, lo urgente (prioridad 1 sin fecha, de hoy o vencida) va ahora antes que todo en «¿qué sigue?», las prioridades y `/plan`.
+
+Límites: solo en la CLI y solo si hoy se pidió `/plan` en ese equipo; la referencia no se sincroniza. Volver a pedir `/plan` la reemplaza y olvida lo ya avisado. Sin medir el tiempo, lo que está en curso vuelve a contar entero. En día libre solo se avisa del tiempo perdido y no hay reparto que aceptar. Si el reparto no cambia, no se avisa.
 
 ### Tarea 8: Propuesta de Claude
 

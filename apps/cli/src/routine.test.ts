@@ -116,8 +116,8 @@ describe('CLI · un día completo simulado', () => {
 
     const morning = await say('/iniciar-dia')
     expect(morning).toContain(`Buenos días, señor. ${FULL}`)
-    expect(morning).toContain('1. llamar al banco')
-    expect(morning).toContain('2. informe')
+    expect(morning).toContain('1. informe')
+    expect(morning).toContain('2. llamar al banco')
     expect(morning).toContain('3. correos')
     expect(morning).not.toContain('ordenar fotos')
     expect(morning).toContain('¿Empezamos')
