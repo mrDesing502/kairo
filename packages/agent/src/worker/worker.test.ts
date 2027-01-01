@@ -1114,3 +1114,20 @@ describe('ejecutor · efectos en serie', () => {
     await worker.stop()
   })
 })
+
+describe('busy', () => {
+  it('solo mientras ejecuta una orden', async () => {
+    let finish: (outcome: Outcome) => void = () => {}
+    const { worker, db, clock } = setup(() => new Promise<Outcome>((resolve) => (finish = resolve)))
+    worker.start()
+    await flush()
+    expect(worker.busy()).toBe(false)
+    db.add(1)
+    await clock.advance(MINUTE)
+    expect(worker.busy()).toBe(true)
+    finish({ kind: 'terminada', status: 'hecha', result: 'ok' })
+    await flush()
+    expect(worker.busy()).toBe(false)
+    await worker.stop()
+  })
+})

@@ -596,6 +596,7 @@ describe('CLI · trabajo', () => {
       stop: async () => void log.push('stop'),
       status: () => 'Trabajo: activo.',
       notices: () => pending.splice(0),
+      busy: () => false,
     }
     const store = createMemoryStore()
     const app = createApp({
@@ -1019,7 +1020,7 @@ describe('CLI · aprobar un cambio de Claude', { timeout: 60_000 }, () => {
 describe('CLI · /clave-sesion', () => {
   const PHRASE = 'faro gato hielo isla junco'
   const work = {
-    start: () => {}, pause: async () => {}, resume: () => {}, stop: async () => {}, status: () => 'activo', notices: () => [],
+    start: () => {}, pause: async () => {}, resume: () => {}, stop: async () => {}, status: () => 'activo', notices: () => [], busy: () => false,
   }
 
   function withKey(device: Device = 'pc', signIn: Cloud['signIn'] = async () => null) {

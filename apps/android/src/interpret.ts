@@ -6,9 +6,9 @@ export type Reading = { ok: true; draft: Draft } | { ok: false; message: string 
 const MAX_TITLE = 200
 
 /** Órdenes que la app todavía no hace: guardarlas como tarea confundiría. */
-const ONLY_COMPUTER: readonly string[] = ['duracion', 'empezar', 'parar', 'llevo']
+const ONLY_COMPUTER: readonly string[] = ['duracion', 'empezar', 'parar', 'llevo', 'planificar', 'dividir']
 const NOT_HERE =
-  'Cambiar duraciones y medir el tiempo aún solo se puede en la computadora. Para guardarlo como tarea, escribe «anota» delante.'
+  'Cambiar duraciones, medir el tiempo y planificar aún solo se puede en la computadora. Para guardarlo como tarea, escribe «anota» delante.'
 
 function recognized(text: string, now: Date): Draft | null {
   const command = parseCommand(text, now)

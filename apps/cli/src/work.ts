@@ -1,6 +1,6 @@
 import type { HistoryEntry } from '@kairo/agent'
 
-type Runner = { start(): void; stop(): Promise<void> }
+type Runner = { start(): void; stop(): Promise<void>; busy(): boolean }
 
 export type WorkControl = {
   /** Al entrar. No arranca dos, ni uno en pausa. */
@@ -10,6 +10,8 @@ export type WorkControl = {
   /** Al salir o al perder la sesión. */
   stop(): Promise<void>
   status(): string
+  /** El ejecutor está ahora mismo con una orden. */
+  busy(): boolean
   /** Lo que haya pasado desde la última vez. */
   notices(): string[]
 }
@@ -81,6 +83,7 @@ export function createWorkControl({ build, sweep }: {
       if (!runner) return 'Trabajo detenido: empieza al entrar con /entrar.'
       return 'Trabajo activo: este equipo toma sus órdenes «trabajo» (Claude edita; /commit, /push y /ejecutar los hace Kairo). /trabajo pausar lo detiene.'
     },
+    busy: () => runner?.busy() ?? false,
     notices: () => pending.splice(0),
   }
 }

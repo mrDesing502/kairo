@@ -5,6 +5,8 @@ import { fold, NUMBER, toNumber, UNSURE } from './text.js'
 
 export type FocusAction = 'pausar' | 'terminar' | 'reanudar' | 'dia_libre'
 
+export type PlanAction = 'repartir' | 'reajustar' | 'proponer'
+
 export type Command =
   | { kind: 'crear'; draft: Partial<TaskFields> & { title: string } }
   | { kind: 'siguiente' }
@@ -16,6 +18,9 @@ export type Command =
   | { kind: 'parar'; query: string }
   | { kind: 'llevo' }
   | { kind: 'enfoque'; action: FocusAction }
+  /** El plan del día sin comandos. `opus`: la frase pidió ese modelo; solo al proponer. */
+  | { kind: 'planificar'; action: PlanAction; opus: boolean }
+  | { kind: 'dividir'; query: string; opus: boolean }
   | { kind: 'permiso'; target: string | null; minutes: number; reason: string }
   | { kind: 'avisar'; minutes: number; query: string }
   /** `bare`: la frase es solo «en 10 minutos» o «mañana», y sin un recordatorio reciente no es una orden. */
@@ -291,6 +296,35 @@ function parseTimeOrder(order: Phrase): Command | null | undefined {
   return new RegExp(`^${FOCUS_PHRASE}$`).test(query.norm) ? null : { kind: 'parar', query: query.text }
 }
 
+const MY_DAY = '(?:mi|el) dia(?: de hoy)?'
+const WITH_OPUS = /[\s,]+con opus$/
+const PLAN_ACTIONS: [PlanAction, RegExp][] = [
+  ['repartir', new RegExp(`^(?:organiza|organizar|planea|planear|planifica|planificar) ${MY_DAY}$`)],
+  ['reajustar', /^(?:reajusta (?:mi dia|el plan)|me atrase|voy (?:atrasado|atrasada|tarde))$/],
+  ['proponer', new RegExp(`^(?:ayudame a planear(?: ${MY_DAY})?|propon(?:me)? un plan)$`)],
+]
+
+/** Las frases del planificador. `null` si la frase no es de estas. */
+function parsePlanner(order: Phrase): Command | null {
+  const asked = WITH_OPUS.exec(order.norm)
+  const opus = asked !== null
+  const said = asked ? slice(order, 0, asked.index) : order
+
+  const action = PLAN_ACTIONS.find(([, pattern]) => pattern.test(said.norm))?.[0]
+  // Repartir y reajustar no usan Claude: con ellas «con Opus» no dice nada.
+  if (action) return opus && action !== 'proponer' ? null : { kind: 'planificar', action, opus }
+
+  const divide = skip(said, /^divide(?= )/)
+  if (!divide) return null
+  const named = skip(divide.rest, THE_TASK)?.rest ?? divide.rest
+  const parts = /(?:^|[\s,]+)en partes$/.exec(named.norm)
+  const target = parts ? slice(named, 0, parts.index) : named
+  // «en partes iguales» pide algo que no se hace.
+  return target.norm === '' || /(?:^| )en partes(?![a-z])/.test(target.norm)
+    ? null
+    : { kind: 'dividir', query: target.text, opus }
+}
+
 /** Órdenes que solo valen si son la frase completa. */
 function parseOrder(phrase: Phrase): Command | null {
   const order = bare(phrase)
@@ -311,6 +345,9 @@ function parseOrder(phrase: Phrase): Command | null {
 
   // Lo que sigue tiene efectos: una pregunta no es una orden.
   if (/[¿?]/.test(phrase.text)) return null
+
+  const planner = parsePlanner(order)
+  if (planner) return planner
 
   const time = parseTimeOrder(order)
   if (time !== undefined) return time

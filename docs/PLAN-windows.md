@@ -80,9 +80,17 @@ Límites: solo en la CLI y solo si hoy se pidió `/plan` en ese equipo; la refer
 
 Límites: solo en la CLI, no en el teléfono ni con `--ahora`. Manda como máximo 30 tareas y no manda las notas. El orden no se sincroniza ni cambia `/prioridades` ni las propuestas de `/iniciar-dia`. En la app Android las partes, ordenadas de más nueva a más antigua, se ven al revés. Dividir otra vez una parte puede intercalar las nuevas con sus hermanas. Lo que se escriba mientras Claude responde queda en cola y se toma como respuesta a la propuesta. Probado con pruebas automáticas y una vez con Claude real y tareas inventadas (duraciones, una división y un título con una inyección, que no tuvo efecto); el orden, solo con Claude simulado.
 
-### Agentes
+### Tarea 9: Planificador sin comandos — `feature/agente-planificador`
 
-- [ ] Agentes Planificador y Flujo de trabajo, llamados sin comandos. Kairo los dirige con reglas fijas, uno a la vez, y Opus solo con permiso.
+- [x] El plan del día se pide hablando: repartir, reajustar, proponer y dividir una tarea.
+
+«organiza mi día» y «planea mi día» hacen lo de `/plan`; «me atrasé», «voy tarde» o «reajusta mi día», lo de `/plan reajustar`, y «ayúdame a planear» o «propón un plan», lo de `/plan proponer`. «divide el informe en partes» pide a Claude dividir solo esa tarea; si coinciden varias pregunta cuál, y nada cambia hasta el «sí». Qué atiende cada frase lo deciden reglas fijas. Se usa Sonnet; Opus, solo para una llamada: si la frase dice «con Opus», o si Sonnet falló por un error y se acepta intentarlo. Mientras el equipo ejecuta una orden no se pregunta a Claude. Los comandos siguen igual.
+
+Límites: solo en la CLI, y proponer y dividir no en el teléfono ni con `--ahora`. Solo frases completas, sin signos de pregunta. No se divide una tarea que se repite o tiene tiempo medido. El ejecutor no espera al planificador: puede tomar una orden mientras Claude responde a una propuesta. «divide …» siempre busca una tarea; para guardarla como tarea, «anota divide …». Probado con pruebas automáticas, a mano en la CLI y una vez con Claude real (dividir una tarea inventada); Opus, solo con Claude simulado.
+
+### Tarea 10: Flujo de trabajo — `feature/agente-flujo-de-trabajo`
+
+- [ ] Por frases, de un pedido de código hasta el push: «en <proyecto>, <pedido>», ver y aprobar los cambios, y Kairo ofrece pruebas, commit y push. Cada paso espera el «sí» y conserva sus aprobaciones y claves. Uno a la vez, y Opus solo con permiso. Solo en la terminal.
 
 ## Fase 3: Rutinas y memoria
 

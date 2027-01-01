@@ -139,7 +139,7 @@ function noticeText({ late, lost, urgent, changes }: Replan, dayOff: boolean): s
   if (urgent.length > 0) reasons.push(`Llegó algo urgente: ${joined(urgent.map(quoted))}.`)
   // Sin reparto posible no hay nada que aceptar.
   if (dayOff) return `${reasons.join(' ')} Es día libre: el plan de hoy ya no cuenta.`
-  return `${reasons.join(' ')} Si reajusto, ${joined(changes.map(changeText))}. Para aceptarlo: /plan reajustar`
+  return `${reasons.join(' ')} Si reajusto, ${joined(changes.map(changeText))}. Para aceptarlo: di «reajusta mi día» (o /plan reajustar)`
 }
 
 /** El aviso de que conviene reajustar, si hay un motivo nuevo. Se da por avisado al devolverlo. */

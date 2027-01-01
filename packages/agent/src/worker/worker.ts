@@ -156,7 +156,12 @@ const uuidFrom = (hex: string) =>
   `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`
 
 /** Reclama órdenes y las ejecuta de una en una. */
-export function createWorker(deps: WorkerDeps): { start(): void; stop(): Promise<void> } {
+export function createWorker(deps: WorkerDeps): {
+  start(): void
+  stop(): Promise<void>
+  /** Con una orden en ejecución. */
+  busy(): boolean
+} {
   const { queue, device, capabilities, execute, sha256, history, scheduler = systemScheduler } = deps
   const { maxDurationMs = MAX_DURATION } = deps
   let current: Run | null = null
@@ -539,5 +544,6 @@ export function createWorker(deps: WorkerDeps): { start(): void; stop(): Promise
       stopping ??= halt()
       return stopping
     },
+    busy: () => current !== null,
   }
 }
