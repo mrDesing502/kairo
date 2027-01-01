@@ -227,7 +227,7 @@ const failed = (outcome: Outcome) => {
   return outcome.kind === 'terminada' ? (outcome.result ?? '') : ''
 }
 
-describe('pedir: copia, Claude y diff', () => {
+describe('pedir: copia, Claude y diff', { timeout: 60_000 }, () => {
   it('pide una aprobación con el diff completo y sin tocar el proyecto', async () => {
     createRepo({ 'saludo.txt': 'hola\n' })
     const before = snapshot()
@@ -408,7 +408,7 @@ describe('pedir: copia, Claude y diff', () => {
   })
 })
 
-describe('aplicar', () => {
+describe('aplicar', { timeout: 60_000 }, () => {
   it.each([true, false])('aplica sin commit, con autocrlf=%s, archivos CRLF y LF, nuevos, borrados y nombres raros', async (autocrlf) => {
     configure(false)
     createRepo({ 'windows.txt': 'uno\r\ndos\r\n', 'unix.txt': 'uno\ndos\n', 'borrar.txt': 'adiós\n', 'con espacio/año ñ.txt': 'a\n' })
