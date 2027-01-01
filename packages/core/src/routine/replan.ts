@@ -51,8 +51,8 @@ export type Replan = {
 const usableSpans = (input: PlanInput, day: string): Span[] =>
   openSlots(input, day).usable.map(({ from, to }) => ({ from: new Date(from).toISOString(), to: new Date(to).toISOString() }))
 
-const urgentTasks = ({ tasks, device }: PlanInput, day: string) =>
-  rankTasks(tasks, device, day).filter((task) => isUrgent(task, day))
+const urgentTasks = ({ tasks, device, order }: PlanInput, day: string) =>
+  rankTasks(tasks, device, day, order).filter((task) => isUrgent(task, day))
 
 /** La referencia de un reparto: `plan` es el de `planDay(input)`. */
 export function createPlanRef(input: PlanInput, plan: DayPlan): PlanRef {

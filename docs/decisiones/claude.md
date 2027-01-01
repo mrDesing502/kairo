@@ -47,6 +47,7 @@ Claude no intentó leer el `.env`. Una segunda ejecución forzó una lectura fue
 - Herramientas: solo las del `ToolSet`; `permissionMode: 'dontAsk'` y un hook `PreToolUse` niegan el resto. El resumen de correos no tiene ninguna. El trabajo en proyectos tiene `Read`, `Edit`, `Write` y `mcp__kairo__buscar` (texto literal), y hasta 60 turnos; el resto, 4. Nada de Bash, PowerShell, Glob, Grep, web ni Task.
 - El proceso hijo no recibe `ANTHROPIC_*`, `CLAUDE_CODE_USE_*`, `N8N_*`, `SUPABASE_*` ni `OTEL_*`. Si aun así Claude Code usa una clave de API guardada, se corta y se avisa.
 - Errores: `limite`, `sin_sesion`, `cancelado` y `error`, según las señales del SDK. El detalle es texto fijo: nunca repite el pedido ni los correos.
+- La propuesta del plan (`/plan proponer`) usa `sonnet`, sin herramientas y con límite de 60 s. Manda hasta 30 tareas abiertas (título, proyecto, fecha, hora, prioridad, duración, minutos medidos y si se puede dividir), hasta 10 hechas con tiempo medido (título, estimado y real) y la fecha de hoy; nunca las notas.
 
 ## Pendiente de decidir
 

@@ -140,7 +140,7 @@ describe('CLI · reajuste del plan', () => {
   it('un argumento desconocido no toca la referencia', async () => {
     const { say, saved } = await planned()
     const before = saved.get(KEY)
-    expect(await say('/plan otra cosa')).toBe('Usa /plan o /plan reajustar.')
+    expect(await say('/plan otra cosa')).toBe('Usa /plan, /plan reajustar o /plan proponer.')
     expect(saved.get(KEY)).toBe(before)
     expect(await say('/ayuda')).toContain('/plan [reajustar]')
   })

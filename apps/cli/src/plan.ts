@@ -3,6 +3,7 @@ import {
   createPlanRef,
   durationText,
   planDay,
+  readPlanOrder,
   readPlanRef,
   replan,
   taskLogSchema,
@@ -25,6 +26,8 @@ const MAX_LEFTOVER = 10
 const MAX_NOTICE = 3
 /** La referencia del día: lo que se vio al pedir `/plan`. Solo en este equipo. */
 const PLAN_REFERENCE = 'plan.reference'
+/** El orden aceptado de una propuesta, con su día. Solo en este equipo: no se sincroniza. */
+const PLAN_ORDER = 'plan.order'
 const DAY_OFF = 'Hoy es día libre: no reparto tareas.'
 const BASIS: Record<PlanBasis, string> = {
   estimada: '',
@@ -58,13 +61,20 @@ function planText({ pieces, leftover, available, free, optional }: DayPlan): str
   return lines.join('\n')
 }
 
-type Deps = { store: Store; local: LocalState; device: Device; now: () => Date }
+export type PlanDeps = { store: Store; local: LocalState; device: Device; now: () => Date }
+type Deps = PlanDeps
 
-async function planInput(tasks: Task[], { store, device, now }: Deps): Promise<PlanInput> {
+export const planOrder = async ({ local, now }: Pick<Deps, 'local' | 'now'>) =>
+  readPlanOrder(await local.get(PLAN_ORDER), wallClock(now()).date)
+
+export const savePlanOrder = async (ids: string[], { local, now }: Deps) =>
+  local.set(PLAN_ORDER, JSON.stringify({ day: wallClock(now()).date, ids }))
+
+async function planInput(tasks: Task[], { store, local, device, now }: Deps): Promise<PlanInput> {
   const moment = now()
   const { state, blocks } = (await loadDays(store)).day(wallClock(moment).date)
   const logs = (await store.list('task_log')).flatMap((record) => taskLogSchema.safeParse(record).data ?? [])
-  return { now: moment, tasks, device, blocks, state, logs }
+  return { now: moment, tasks, device, blocks, state, logs, order: await planOrder({ local, now }) }
 }
 
 /** Reparte desde ahora y deja ese reparto como referencia para avisar si algo cambia. */
@@ -81,6 +91,12 @@ const readReference = async ({ local, now }: Deps) => readPlanRef(await local.ge
 export async function showPlan(tasks: Task[], deps: Deps): Promise<string> {
   const input = await planInput(tasks, deps)
   return input.state.dayOff ? DAY_OFF : distribute(input, deps.local)
+}
+
+/** El plan tras aceptar una propuesta; en día libre no hay nada que mostrar. */
+export async function planAfterChanges(tasks: Task[], deps: Deps): Promise<string> {
+  const input = await planInput(tasks, deps)
+  return input.state.dayOff ? '' : distribute(input, deps.local)
 }
 
 /** `/plan reajustar`: lo mismo, solo si hoy ya se había pedido el plan. */
