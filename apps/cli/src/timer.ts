@@ -1,17 +1,10 @@
 import {
-  blocksFor,
-  calendarEventSchema,
   countsFrom,
   createTaskLog,
   editRecord,
   editTask,
   findTasks,
-  focusDayId,
-  focusPassSchema,
   isOpen,
-  readFocusDay,
-  readSchedule,
-  SCHEDULE_ID,
   taskLogSchema,
   taskMillis,
   taskSchema,
@@ -19,12 +12,12 @@ import {
   wallClock,
   type AnyRec,
   type Clock,
-  type DayOf,
   type Device,
   type Store,
   type Task,
   type TaskLog,
 } from '@kairo/core'
+import { loadDays } from './days.js'
 import { elapsedText } from './format.js'
 
 type Deps = {
@@ -52,18 +45,6 @@ export function createTimer({ store, clock, device, now, newId, syncLater }: Dep
     return taskMillis(logs, id)
   }
 
-  async function loadDays() {
-    const days = await store.list('focus_day')
-    const config = readSchedule((await store.list('settings')).find((each) => each.id === SCHEDULE_ID))
-    const events = (await store.list('event')).flatMap((each) => calendarEventSchema.safeParse(each).data ?? [])
-    const passes = (await store.list('focus_pass')).flatMap((each) => focusPassSchema.safeParse(each).data ?? [])
-    const day: DayOf = (date) => {
-      const state = readFocusDay(days.find((each) => each.id === focusDayId(date)))
-      return { state, blocks: blocksFor(date, config, events, state) }
-    }
-    return { day, passes }
-  }
-
   function halt() {
     if (open) syncLater()
     running = since = open = null
@@ -76,7 +57,7 @@ export function createTimer({ store, clock, device, now, newId, syncLater }: Dep
     // También si la completó o archivó otro equipo.
     if (!task || !isOpen(task)) return halt()
     const moment = now()
-    const spans = since ? trackTask({ since, now: moment, ...(await loadDays()) }) : []
+    const spans = since ? trackTask({ since, now: moment, ...(await loadDays(store)) }) : []
     since = moment
 
     let closed = false
@@ -123,7 +104,7 @@ export function createTimer({ store, clock, device, now, newId, syncLater }: Dep
       }
       running = task.id
       since = now()
-      const { day, passes } = await loadDays()
+      const { day, passes } = await loadDays(store)
       const from = countsFrom(since, day, passes)
       const started = from
         ? `Empiezo a contar «${title}» a las ${wallClock(new Date(from)).time}: ahora es descanso, reunión o pausa.`

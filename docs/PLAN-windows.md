@@ -56,9 +56,13 @@ Pendiente:
 
 Límites: solo se entiende la duración al final o seguida de la fecha u hora, de 1 a 1440 minutos; ante la duda («unos 30 minutos», «1 o 2 horas», «cada 2 horas») no se adivina. Con «de» («reunión de 2 horas») el título se deja entero, y un nombre como «farmacia 24 horas» se leería como duración. Se cuenta una tarea a la vez por equipo y solo con Kairo abierto: al cerrarlo se corta y al volver no corre nada. No cuentan pausas, descansos, reuniones, el enfoque en pausa ni un permiso sin destino; un hueco de más de 2 minutos (equipo suspendido o una orden muy larga) tampoco. El total suma todos los equipos, aunque se solapen. La app Android muestra y guarda la duración, pero no pregunta ni mide. Los equipos sin esta versión apartan los registros de tiempo, y la nube necesita la migración nueva antes de sincronizarlos. Probado con pruebas automáticas, reloj simulado y la CLI en local; falta el teléfono y el tablero real.
 
-### Tarea 6: Reparto en bloques
+### Tarea 6: Reparto en bloques — `feature/reparto-en-bloques`
 
-- [ ] `/plan`: qué tarea va en cada bloque y qué no cabe; sin duración usa 50 min y se marca «sin estimar»; reglas fijas.
+- [x] `/plan`: qué tarea va en cada bloque y qué no cabe; sin duración usa 50 min y se marca «sin estimar»; reglas fijas.
+
+Reparte todas las tareas abiertas de este equipo en los pomodoros que quedan desde ahora, en el orden de «¿qué sigue?». Una tarea larga se parte en varios pomodoros y, si no cabe toda, dice cuánto falta. Descuenta el tiempo ya medido; si ya gastó lo estimado, reserva otros 50 min y lo avisa. Respeta reuniones, pausas, día libre y bloque terminado; el opcional solo cuenta si se aceptó. No deja trozos de menos de 10 min, salvo para terminar una tarea.
+
+Límites: se calcula al pedirlo y no se guarda, así que no avisa si algo cambia (tarea 7). La hora de una tarea no le reserva ese hueco: solo avisa si terminaría después. La próxima vez de una tarea que se repite no se adelanta a hoy. Una tarea de «cualquiera» sale en el plan de cada equipo. Solo en la CLI.
 
 ### Tarea 7: Reajuste
 
