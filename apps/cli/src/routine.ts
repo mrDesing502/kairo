@@ -16,6 +16,8 @@ import {
   reminderWindow,
   statusOf,
   suggestionSchema,
+  taskLogSchema,
+  taskMillis,
   taskSchema,
   wallClock,
   type AnyRec,
@@ -29,7 +31,7 @@ import {
 } from '@kairo/core'
 import { readFileSync, statSync } from 'node:fs'
 import { basename, dirname, resolve } from 'node:path'
-import { describeTask } from './format.js'
+import { describeTask, elapsedText } from './format.js'
 
 /** Preguntas de la rutina que esperan un «sí» o un «no». */
 export type RoutineQuestion = { kind: 'empezar'; ids: string[] } | { kind: 'manana'; ids: string[]; day: string }
@@ -76,7 +78,11 @@ function duration(minutes: number): string {
   return `${minutes} min${long}`
 }
 
-function closingText(day: string, { done, pending, movedToTomorrow, focusMinutes, passes }: Closing): string[] {
+function closingText(
+  day: string,
+  { done, pending, movedToTomorrow, focusMinutes, passes }: Closing,
+  timed: string[],
+): string[] {
   const permits = passes.map(({ createdAt, fields }) => {
     const [from, to] = [createdAt, fields.until].map((instant) => wallClock(new Date(instant)).time)
     const reason = fields.reason ? `: ${fields.reason}` : ''
@@ -87,6 +93,7 @@ function closingText(day: string, { done, pending, movedToTomorrow, focusMinutes
     ...bullets('Hecho', done.map(describeTask)),
     ...bullets('Pendiente', pending.map(describeTask)),
     `Enfoque: ${duration(focusMinutes)}`,
+    ...(timed.length > 0 ? bullets('Tiempo medido', timed) : []),
     ...bullets('Permisos', permits),
     ...(movedToTomorrow.length > 0 ? ['Pasa a mañana:', ...movedToTomorrow.map((task) => `- ${describeTask(task)}`)] : []),
   ]
@@ -206,8 +213,14 @@ export function createRoutineCommands({ store, local, clock, device, now, sha256
       const day = today()
       const logs = (await store.list('focus_log')).flatMap((record) => focusLogSchema.safeParse(record).data ?? [])
       const passes = (await store.list('focus_pass')).flatMap((record) => focusPassSchema.safeParse(record).data ?? [])
-      const closing = buildClosing({ day, tasks: await loadTasks(), focusMinutes: focusMinutes(logs, day), passes })
-      const text = closingText(day, closing)
+      const tasks = await loadTasks()
+      const closing = buildClosing({ day, tasks, focusMinutes: focusMinutes(logs, day), passes })
+      const spent = (await store.list('task_log')).flatMap((record) => taskLogSchema.safeParse(record).data ?? [])
+      const timed = tasks.flatMap(({ id, fields }) => {
+        const ms = taskMillis(spent, id, day)
+        return ms > 0 ? [`${fields.title}: ${elapsedText(ms)}`] : []
+      })
+      const text = closingText(day, closing, timed)
       if (closing.movedToTomorrow.length === 0) return { text: text.join('\n') }
       return {
         text: [...text, '¿Paso lo pendiente de hoy a mañana? (s/n)'].join('\n'),

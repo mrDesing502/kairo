@@ -56,7 +56,7 @@ const DESCRIBED_DATE = new RegExp(
 // Un día de la semana sin artículo puede ser parte de un nombre («Santo Domingo»).
 const NAMES_DAY = /(?:^| )(?:santo|san|santa|el|este|proximo|otro|doctor|doctora|don|dona|senor|senora|calle|hotel|black|buen|feliz)$/
 // Quien habla del pasado no está poniendo una fecha («el cobro que hicieron el lunes»).
-const PAST =
+export const PAST =
   /(?<!\p{L})(?:\p{L}+(?:aron|ieron)|\p{L}{2,}ó|fue|fui|hizo|hice|hicimos|fuimos|dijo|dije|vino|puso|tuvo|estuvo|pude|pudo|trajo|que (?:(?:me|te|se|le|les|nos|lo|la|los|las|yo) )*\p{L}+(?:é|aste|iste))(?!\p{L})/u
 const DATE_WORD = new RegExp(
   `(?<![\\p{L}\\d])(?:pasado manana|manana|hoy|ayer|anteayer|anoche|${WEEKDAY}|\\d{1,2} de (?:${MONTH})|el \\d{1,2}` +
@@ -350,3 +350,15 @@ export function extractDue(title: string, norm: string, now: Date): Due {
 
 /** Si el texto empieza con una fecha, una hora o una franja. */
 export const startsWithDate = (norm: string) => BEGIN_PATTERNS.some((pattern) => pattern.test(norm))
+
+/** Si lo que sigue son solo fechas, horas, franjas o repeticiones (o nada). */
+export function onlyDates(norm: string): boolean {
+  let rest = `${norm.replace(/[\s.,;:!]+$/, '')} `
+  for (;;) {
+    rest = rest.replace(/^[\s,]+/, '')
+    if (rest === '') return true
+    const match = BEGIN_PATTERNS.map((pattern) => pattern.exec(rest)).find((found) => found !== null)
+    if (!match) return false
+    rest = rest.slice(match[0].length)
+  }
+}

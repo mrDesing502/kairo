@@ -1,4 +1,4 @@
-import { addDays, repeatLabel, wallClock, type Repeat } from '@kairo/core'
+import { addDays, durationText, repeatLabel, wallClock, type Repeat } from '@kairo/core'
 
 // Escritos a mano: así no dependen de lo que traiga `Intl` en cada teléfono.
 const DAYS = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado']
@@ -47,3 +47,7 @@ export function dueLabel(
   const early = remindBefore ? ` · avisa ${remindBefore} min antes` : ''
   return `${day}, ${timeLabel(dueTime)}${early}${again}`
 }
+
+/** Junta lo que se sabe de una tarea: cuándo y cuánto dura. */
+export const detailLabel = (due: string | null, estimateMinutes?: number | null): string =>
+  [due, estimateMinutes ? `~${durationText(estimateMinutes)}` : null].filter(Boolean).join(' · ')

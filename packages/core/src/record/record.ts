@@ -2,7 +2,7 @@ import { z } from 'zod'
 import { canonical } from './canonical.js'
 import { stampSchema, type Clock, type Stamp } from './stamp.js'
 
-export const KINDS = ['task', 'suggestion', 'event', 'digest', 'settings', 'focus_day', 'focus_pass', 'focus_log'] as const
+export const KINDS = ['task', 'suggestion', 'event', 'digest', 'settings', 'focus_day', 'focus_pass', 'focus_log', 'task_log'] as const
 export type Kind = (typeof KINDS)[number]
 
 export type Rec<F> = { kind: Kind; id: string; createdAt: string; fields: F; stamps: Record<keyof F, Stamp> }

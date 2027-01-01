@@ -8,6 +8,7 @@ export type TaskView = {
   dueOn: string | null
   dueTime: string | null
   repeat?: Repeat
+  estimateMinutes?: number
   place: Place
   /** El servidor no la aceptó: sigue solo en el teléfono. */
   rejected: boolean
@@ -36,8 +37,9 @@ export async function loadViews(store: Store): Promise<Views> {
     const here = unsent.has(id) || rejected.has(id)
     const place: Place = here ? 'telefono' : fields.openboardId ? 'mac' : 'nube'
     counts[place] += 1
-    const { title, dueOn, dueTime, repeat } = fields
-    return { id, title, dueOn, dueTime, place, rejected: rejected.has(id), ...(repeat && { repeat }) }
+    const { title, dueOn, dueTime, repeat, estimateMinutes } = fields
+    const extra = { ...(repeat && { repeat }), ...(estimateMinutes && { estimateMinutes }) }
+    return { id, title, dueOn, dueTime, place, rejected: rejected.has(id), ...extra }
   })
   return { tasks, counts }
 }

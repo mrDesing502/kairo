@@ -570,7 +570,7 @@ describe('CLI · tareas que se repiten', () => {
     const { say, run, app, goTo, tasks } = setup()
     await app.tick()
     expect(await say('anota sacar la basura cada lunes a las 8, 15 minutos antes')).toBe(
-      'Anotado: sacar la basura · 2026-12-28 08:00 · avisa 15 min antes · se repite cada semana',
+      'Anotado: sacar la basura · 2026-12-28 08:00 · avisa 15 min antes · se repite cada semana\n¿Cuánto le tomará? (Enter para saltar)',
     )
     expect(await run('07:45:00')).toEqual(['Recordatorio (07:45): sacar la basura, a las 08:00'])
     expect(await say('en 10 minutos')).toBe('Te aviso de nuevo a las 07:55: sacar la basura')

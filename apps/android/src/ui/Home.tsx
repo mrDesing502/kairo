@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { FlatList, Keyboard, KeyboardAvoidingView, StyleSheet, Text, View, type ListRenderItem } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
-import { dueLabel, greeting, todayLabel } from '../format'
+import { detailLabel, dueLabel, greeting, todayLabel } from '../format'
 import type { Services } from '../services'
 import { font, useTheme } from '../theme'
 import type { TaskView } from '../views'
@@ -40,7 +40,7 @@ export function Home({ services, onLeave }: { services: Services; onLeave: (canR
       <TaskRow
         theme={theme}
         title={item.title}
-        due={dueLabel(item.dueOn, item.dueTime, now, null, item.repeat)}
+        due={detailLabel(dueLabel(item.dueOn, item.dueTime, now, null, item.repeat), item.estimateMinutes)}
         place={item.place}
         rejected={item.rejected}
         first={index === 0}

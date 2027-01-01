@@ -3,7 +3,7 @@ import { PAUSE_MINUTES, timeline, type FocusDay, type FocusPass } from './focus.
 import type { Block } from './schedule.js'
 
 /** Entre dos tics más separados que esto, el equipo estuvo suspendido o cerrado. */
-const MAX_GAP_MS = 120_000
+export const MAX_GAP_MS = 120_000
 
 export type FocusSpan = { block: string; start: string; end: string }
 

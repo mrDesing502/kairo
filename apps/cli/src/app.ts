@@ -4,6 +4,7 @@ import {
   completeTask,
   createTask,
   dueInstant,
+  durationText,
   editTask,
   findTasks,
   isOpen,
@@ -11,6 +12,7 @@ import {
   nextTask,
   parseCommand,
   rankTasks,
+  readDuration,
   startOfDay,
   taskSchema,
   wallClock,
@@ -28,11 +30,12 @@ import {
 } from '@kairo/core'
 import { createCommandKeyCommands, type CommandKeyQuestion, type CommandKeyReply } from './command-key.js'
 import { createAccessCommands, type AccessQuestion, type AccessReply } from './access.js'
-import { describeTask } from './format.js'
+import { describeTask, elapsedText } from './format.js'
 import { createFocusCommands } from './focus.js'
 import { createOrderCommands, type OrderQuestion, type OrderReply } from './orders.js'
 import { createRoutineCommands, type RoutineQuestion, type RoutineReply } from './routine.js'
 import { renderOutput } from './show.js'
+import { createTimer } from './timer.js'
 import type { BoardControl } from './board.js'
 import type { WorkControl } from './work.js'
 
@@ -79,10 +82,11 @@ export type AppDeps = {
 /** `hidden`: la siguiente línea no debe verse al escribirla. */
 export type Reply = { text: string; hidden?: boolean; exit?: boolean }
 
-type Action = 'completar' | 'archivar' | { posponer: Delay } | { avisar: number }
+type Action = 'completar' | 'archivar' | 'empezar' | { posponer: Delay } | { avisar: number } | { duracion: number }
 
 const whichQuestion = (action: Action) => {
   if (typeof action === 'string') return `¿Cuál quieres ${action}?`
+  if ('duracion' in action) return '¿A cuál le cambio la duración?'
   return 'posponer' in action ? '¿Cuál quieres posponer?' : '¿De cuál quieres que te avise antes?'
 }
 
@@ -92,6 +96,7 @@ type Question =
   | { kind: 'clave'; email: string }
   | { kind: 'cual'; action: Action; ids: string[] }
   | { kind: 'guardar'; title: string }
+  | { kind: 'duracion'; id: string }
   | OrderQuestion
   | CommandKeyQuestion
   | RoutineQuestion
@@ -105,6 +110,8 @@ const HELP = `Escribe lo que necesites, por ejemplo:
   dame 5 minutos · necesito YouTube para <motivo>
   recuérdame llamar a Ana mañana a las 3, 15 minutos antes · avísame 10 minutos antes de llamar a Ana
   pospón llamar a Ana 10 minutos · tras un recordatorio: en 10 minutos · mañana
+  anota informe 2 horas (si no dices cuánto, pregunto) · cambia la duración de informe a 30 minutos
+  empiezo informe · cuánto llevo · paro
   anota sacar la basura cada lunes a las 7 de la noche (también: cada día, cada mes el 5)
 Comandos: /entrar /sync /estado /lista /archivar <texto> /ayuda /salir
 Horario: /horario [25/5|50/10] · /enfoque [aceptar]
@@ -193,6 +200,7 @@ export function createApp(deps: AppDeps) {
   })
 
   const focus = createFocusCommands({ store, local, clock, device, now, newId, syncLater })
+  const timer = createTimer({ store, clock, device, now, newId, syncLater })
 
   const routine = createRoutineCommands({
     store,
@@ -222,6 +230,7 @@ export function createApp(deps: AppDeps) {
   /** Lo que pasa cada 30 segundos: el enfoque real y los recordatorios. */
   async function beat(): Promise<string[]> {
     await focus.track()
+    await timer.track()
     board?.tick(boardCloud())
     // Con la contraseña a medio escribir no se muestra nada: queda para el tic siguiente.
     if (question && SECRET.includes(question.kind)) return []
@@ -290,15 +299,21 @@ export function createApp(deps: AppDeps) {
       return 'No pude crear esa tarea. Revisa el título y la fecha.'
     }
     await save(task)
-    return `Anotado: ${describeTask(task)}`
+    const noted = `Anotado: ${describeTask(task)}`
+    if (task.fields.estimateMinutes !== null) return noted
+    // Ya está guardada: la respuesta solo le añade la duración.
+    question = { kind: 'duracion', id: task.id }
+    return `${noted}\n¿Cuánto le tomará? (Enter para saltar)`
   }
 
   async function apply(action: Action, id: string): Promise<string> {
     const task = (await loadTasks()).tasks.find((each) => each.id === id)
     if (!task || !isOpen(task)) return 'Esa tarea ya no está pendiente.'
     if (typeof action !== 'string') {
+      if ('duracion' in action) return setDuration(task, action.duracion)
       return 'posponer' in action ? snooze(task, action.posponer) : remindEarly(task, action.avisar)
     }
+    if (action === 'empezar') return timer.start(task)
     if (action === 'archivar') {
       await save(editTask(task, { status: 'archivada' }, clock))
       return `Archivada: ${task.fields.title}${task.fields.repeat ? '\nYa no se repetirá.' : ''}`
@@ -307,7 +322,22 @@ export function createApp(deps: AppDeps) {
     // Primero la siguiente: si se corta, repetir no pierde la serie ni la duplica.
     const following = await addFollowing(done)
     await save(done)
-    return `Hecha: ${task.fields.title}${following ? `\nLa próxima: ${describeTask(following)}` : ''}`
+    const next = following ? `\nLa próxima: ${describeTask(following)}` : ''
+    return `Hecha: ${task.fields.title}${await spentLine(task)}${next}`
+  }
+
+  /** Solo si hay tiempo medido. */
+  async function spentLine({ id, fields }: Task): Promise<string> {
+    const ms = await timer.total(id)
+    if (ms === 0) return ''
+    const estimate = fields.estimateMinutes ? ` (estimaba ${durationText(fields.estimateMinutes)})` : ''
+    return `\nTardó ${elapsedText(ms)}${estimate}`
+  }
+
+  async function setDuration(task: Task, minutes: number): Promise<string> {
+    const next = editTask(task, { estimateMinutes: minutes }, clock)
+    await save(next)
+    return `Duración anotada: ${describeTask(next)}`
   }
 
   /** La siguiente de una que se repite. Si ya existía (se reabrió), no se toca y solo se muestra abierta. */
@@ -527,6 +557,14 @@ export function createApp(deps: AppDeps) {
         return list(parsed.scope)
       case 'completar':
         return choose('completar', parsed.query)
+      case 'duracion':
+        return choose({ duracion: parsed.minutes }, parsed.query)
+      case 'empezar':
+        return choose('empezar', parsed.query)
+      case 'parar':
+        return timer.stop(parsed.query)
+      case 'llevo':
+        return timer.status()
       case 'enfoque':
         return focus.act(parsed.action)
       case 'permiso':
@@ -593,6 +631,12 @@ export function createApp(deps: AppDeps) {
       case 'guardar':
         if (/^(s|si|sí)$/i.test(line)) return { text: await create({ title: pending.title }) }
         return /^(n|no)$/i.test(line) ? { text: 'No lo guardé.' } : null
+      case 'duracion': {
+        if (line === '') return { text: '' }
+        if (/^(n|no|no s[eé])[.!]?$/i.test(line)) return { text: 'De acuerdo, sin duración.' }
+        const minutes = readDuration(line)
+        return minutes === null ? null : { text: await apply({ duracion: minutes }, pending.id) }
+      }
     }
   }
 
@@ -631,8 +675,10 @@ export function createApp(deps: AppDeps) {
       exclusive(async () => {
         // Antes y después: lo que la orden cambie no afecta al enfoque ya pasado.
         await focus.track()
+        await timer.track()
         const reply = await respond(raw)
         await focus.track()
+        await timer.track()
         return { ...reply, text: printable(reply.text) }
       }),
     /** El temporizador: devuelve lo que haya que mostrar. Con algo en curso, no hace nada. */
@@ -642,7 +688,10 @@ export function createApp(deps: AppDeps) {
       // Antes de cerrar la sesión y el almacén.
       await work?.stop()
       await board?.stop()
-      await exclusive(() => focus.finish())
+      await exclusive(async () => {
+        await focus.finish()
+        await timer.finish()
+      })
       await background
     },
   }
