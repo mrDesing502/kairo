@@ -136,10 +136,14 @@ async function main() {
     return undefined
   }
   const notifier = simulation ? undefined : systemNotifier()
+  // Lo que se muestra mientras una orden sigue en curso; sin volver a poner el indicador.
+  let announce = (text: string) => void process.stdout.write(`${text}\n`)
   const app = createApp({
     store, local: store.local, clock, cloud, queue, google, outbox: store.outbox, sha256, device, newId: randomUUID,
     now: simulation?.now ?? (() => new Date()), baseDir: process.env.INIT_CWD, simulation,
     history: store.history, dataFolder: folder, work, sessionKey, board, notifier,
+    planner: simulation || device === 'telefono' ? null : runClaude,
+    announce: (text) => announce(text),
   })
 
   const terminal = process.stdin.isTTY === true
@@ -168,6 +172,13 @@ async function main() {
     cursorTo(process.stdout, 0)
     say(text)
     input.prompt(true)
+  }
+  announce = (text) => {
+    if (terminal) {
+      clearLine(process.stdout, 0)
+      cursorTo(process.stdout, 0)
+    }
+    say(text)
   }
   const beat = (show: (text: string) => void) =>
     app.tick().then(show, (error: unknown) => show(`Algo falló: ${describe(error)}`))

@@ -72,9 +72,13 @@ Tras `/plan`, Kairo avisa en la terminal si una tarea sigue abierta 10 min despu
 
 Límites: solo en la CLI y solo si hoy se pidió `/plan` en ese equipo; la referencia no se sincroniza. Volver a pedir `/plan` la reemplaza y olvida lo ya avisado. Sin medir el tiempo, lo que está en curso vuelve a contar entero. En día libre solo se avisa del tiempo perdido y no hay reparto que aceptar. Si el reparto no cambia, no se avisa.
 
-### Tarea 8: Propuesta de Claude
+### Tarea 8: Propuesta de Claude — `feature/propuesta-del-plan`
 
-- [ ] Duraciones, dividir tareas y orden; se acepta o se descarta.
+- [x] Duraciones, dividir tareas y orden; se acepta o se descarta.
+
+`/plan proponer` pregunta a Claude (Sonnet, sin herramientas, máximo 60 s) y muestra un punto por cambio: cada duración, cada división y el orden. «sí» lo acepta todo, «1,3» solo esos y «no» lo descarta; nada cambia antes de responder. Propone duración solo para lo no estimado o lo que ya gastó lo suyo, y dividir solo lo que no se repite ni tiene tiempo medido; lo que no cumple las reglas se descarta. Al dividir se crean las partes y después se archiva la original; solo la última lleva la hora y el aviso. El orden aceptado vale hoy, en `/plan`, el reajuste, «¿qué sigue?» y las listas, sin pasar por delante de lo urgente, lo vencido, lo de hoy ni las prioridades del día.
+
+Límites: solo en la CLI, no en el teléfono ni con `--ahora`. Manda como máximo 30 tareas y no manda las notas. El orden no se sincroniza ni cambia `/prioridades` ni las propuestas de `/iniciar-dia`. En la app Android las partes, ordenadas de más nueva a más antigua, se ven al revés. Dividir otra vez una parte puede intercalar las nuevas con sus hermanas. Lo que se escriba mientras Claude responde queda en cola y se toma como respuesta a la propuesta. Probado con pruebas automáticas y una vez con Claude real y tareas inventadas (duraciones, una división y un título con una inyección, que no tuvo efecto); el orden, solo con Claude simulado.
 
 ### Agentes
 

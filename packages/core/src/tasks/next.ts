@@ -19,22 +19,28 @@ export const isMine = (task: Task, device: Device) =>
 export const isUrgent = ({ fields }: Task, today: string) =>
   fields.priority === 1 && (fields.dueOn === null || fields.dueOn <= today)
 
-/** Primero lo urgente; dentro de cada grupo, por fecha, prioridad y antigüedad. */
-export function rankTasks(tasks: Task[], device: Device, today: string): Task[] {
+/**
+ * Primero lo urgente; dentro de cada grupo, por fecha, prioridad y antigüedad. `order` (ids) es el
+ * aceptado para hoy: manda sobre prioridad y antigüedad, nunca sobre lo urgente ni los grupos.
+ */
+export function rankTasks(tasks: Task[], device: Device, today: string, order: readonly string[] = []): Task[] {
+  const places = new Map(order.map((id, index) => [id, index]))
+  const place = (task: Task) => places.get(task.id) ?? order.length
   return tasks
     .filter((task) => isMine(task, device))
     .sort(
       (a, b) =>
         Number(isUrgent(b, today)) - Number(isUrgent(a, today)) ||
         urgency(a, today) - urgency(b, today) ||
+        place(a) - place(b) ||
         a.fields.priority - b.fields.priority ||
         byText(a.createdAt, b.createdAt) ||
         byText(a.id, b.id),
     )
 }
 
-export function nextTask(tasks: Task[], device: Device, today: string): Task | null {
-  return rankTasks(tasks, device, today)[0] ?? null
+export function nextTask(tasks: Task[], device: Device, today: string, order?: readonly string[]): Task | null {
+  return rankTasks(tasks, device, today, order)[0] ?? null
 }
 
 const STOP_WORDS = new Set(['el', 'la', 'los', 'las', 'un', 'una', 'de', 'del', 'al', 'para', 'con'])

@@ -49,6 +49,8 @@ export type PlanInput = {
   blocks: Block[]
   state: FocusDay
   logs: TaskLog[]
+  /** El orden aceptado para hoy. */
+  order?: readonly string[]
 }
 
 export type Slot = { block: string; from: number; to: number }
@@ -75,12 +77,18 @@ export function openSlots({ now, blocks, state }: PlanInput, day: string): { usa
   return { usable, optional }
 }
 
-function needed(task: Task, logs: TaskLog[]): { minutes: number; basis: PlanBasis } {
+export function needed(task: Task, logs: TaskLog[]): { minutes: number; basis: PlanBasis } {
   const estimate = task.fields.estimateMinutes
   if (estimate === null) return { minutes: DEFAULT_MINUTES, basis: 'sin_estimar' }
   const left = estimate - Math.floor(taskMillis(logs, task.id) / MINUTE)
   return left > 0 ? { minutes: left, basis: 'estimada' } : { minutes: DEFAULT_MINUTES, basis: 'excedida' }
 }
+
+/** Las que se reparten hoy, en orden. La próxima vez de una que se repite no se adelanta. */
+export const planQueue = (tasks: Task[], device: Device, day: string, order?: readonly string[]): Task[] =>
+  rankTasks(tasks, device, day, order).filter(
+    ({ fields }) => !(fields.repeat && fields.dueOn !== null && fields.dueOn > day),
+  )
 
 /**
  * Reparte las tareas abiertas de este equipo en los pomodoros que quedan hoy, en el orden de `rankTasks`.
@@ -95,11 +103,7 @@ export function planDay(input: PlanInput): DayPlan {
   const queue = usable.map((slot) => ({ ...slot }))
   let used = 0
 
-  // La próxima vez de una que se repite no se adelanta a hoy.
-  const ranked = rankTasks(tasks, device, day).filter(
-    ({ fields }) => !(fields.repeat && fields.dueOn !== null && fields.dueOn > day),
-  )
-  for (const task of ranked) {
+  for (const task of planQueue(tasks, device, day, input.order)) {
     const { minutes, basis } = needed(task, logs)
     const due = dueInstant(task.fields)
     const own: PlanPiece[] = []

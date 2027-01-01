@@ -1,4 +1,12 @@
-import { readOutput, type GoogleDeps, type History, type LocalState, type Notifier, type SessionKey } from '@kairo/agent'
+import {
+  readOutput,
+  type GoogleDeps,
+  type History,
+  type LocalState,
+  type Notifier,
+  type runClaude,
+  type SessionKey,
+} from '@kairo/agent'
 import {
   addDays,
   completeTask,
@@ -33,7 +41,8 @@ import { createAccessCommands, type AccessQuestion, type AccessReply } from './a
 import { describeTask, elapsedText } from './format.js'
 import { createFocusCommands } from './focus.js'
 import { createOrderCommands, type OrderQuestion, type OrderReply } from './orders.js'
-import { planNotice, readjustPlan, showPlan } from './plan.js'
+import { planNotice, planOrder, readjustPlan, showPlan } from './plan.js'
+import { createProposalCommands, type ProposalQuestion } from './proposal.js'
 import { createRoutineCommands, type RoutineQuestion, type RoutineReply } from './routine.js'
 import { renderOutput } from './show.js'
 import { createTimer } from './timer.js'
@@ -55,6 +64,10 @@ export type AppDeps = {
   clock: Clock
   cloud: Cloud | null
   queue: OrderQueue | null
+  /** Claude para `/plan proponer`; `null` o sin valor: aquí no se le llama. */
+  planner?: typeof runClaude | null
+  /** Muestra algo antes de que llegue la respuesta. */
+  announce?: (text: string) => void
   /** Correos y calendario por n8n. */
   google?: Pick<GoogleDeps, 'n8n' | 'run'> | null
   outbox: Outbox
@@ -102,6 +115,7 @@ type Question =
   | CommandKeyQuestion
   | RoutineQuestion
   | AccessQuestion
+  | ProposalQuestion
 
 const HELP = `Escribe lo que necesites, por ejemplo:
   anota pagar la luz mañana
@@ -116,7 +130,7 @@ const HELP = `Escribe lo que necesites, por ejemplo:
   anota sacar la basura cada lunes a las 7 de la noche (también: cada día, cada mes el 5)
 Comandos: /entrar /sync /estado /lista /archivar <texto> /ayuda /salir
 Horario: /horario [25/5|50/10] · /enfoque [aceptar]
-Rutina: /iniciar-dia · /prioridades · /plan [reajustar] · /cierre
+Rutina: /iniciar-dia · /prioridades · /plan [reajustar] · /plan proponer · /cierre
   /sugerencias [leer <archivo> [@proyecto] | aceptar <n> | descartar <n>]
 Órdenes para que trabajen tus computadoras:
   /pedir [correo:|documento:|evento:] [@proyecto] <texto>
@@ -154,7 +168,7 @@ const printable = (text: string) => text.replace(/[^\P{Cc}\n]/gu, ' ')
 
 export function createApp(deps: AppDeps) {
   const { store, local, clock, cloud, queue, google = null, outbox, sha256, device, now, newId, baseDir = '', simulation } = deps
-  const { history, dataFolder, work, sessionKey, board, notifier } = deps
+  const { history, dataFolder, work, sessionKey, board, notifier, planner = null, announce } = deps
   let question: Question | null = null
   let signedIn = false
   let background: Promise<unknown> = Promise.resolve()
@@ -229,6 +243,7 @@ export function createApp(deps: AppDeps) {
   const SECRET: Question['kind'][] = ['clave', 'clave-nueva', 'clave-repetida', 'clave-comando', 'clave-sesion']
 
   const planDeps = { store, local, device, now }
+  const proposals = createProposalCommands({ ...planDeps, clock, newId, syncLater, planner, announce })
 
   /** Lo que pasa cada 30 segundos: el enfoque real, los recordatorios y el aviso de reajuste. */
   async function beat(): Promise<string[]> {
@@ -244,8 +259,13 @@ export function createApp(deps: AppDeps) {
 
   async function planCommand(argument: string): Promise<string> {
     const verb = argument.toLowerCase()
-    if (verb !== '' && verb !== 'reajustar') return 'Usa /plan o /plan reajustar.'
+    if (verb !== '' && verb !== 'reajustar' && verb !== 'proponer') return 'Usa /plan, /plan reajustar o /plan proponer.'
     const { tasks, warning } = await loadTasks()
+    if (verb === 'proponer') {
+      const { text, ask } = await proposals.propose()
+      if (ask) question = ask
+      return `${text}${warning}`
+    }
     const text = verb === '' ? await showPlan(tasks, planDeps) : await readjustPlan(tasks, planDeps)
     return `${text}${warning}`
   }
@@ -430,16 +450,17 @@ export function createApp(deps: AppDeps) {
   async function list(scope: 'hoy' | 'todas'): Promise<string> {
     const { tasks, warning } = await loadTasks()
     const day = today()
+    const order = await planOrder(planDeps)
     let chosen: Task[]
     if (scope === 'hoy') {
-      chosen = rankTasks(tasks, device, day).filter(
+      chosen = rankTasks(tasks, device, day, order).filter(
         ({ fields }) => (fields.dueOn !== null && fields.dueOn <= day) || fields.topOn === day,
       )
     } else {
       // El mismo orden que «¿qué sigue?», incluyendo lo asignado a otros equipos.
       const anyone = tasks.map((task) => ({ ...task, fields: { ...task.fields, assignee: 'cualquiera' as const } }))
       const byId = new Map(tasks.map((task) => [task.id, task]))
-      chosen = rankTasks(anyone, device, day).flatMap((task) => byId.get(task.id) ?? [])
+      chosen = rankTasks(anyone, device, day, order).flatMap((task) => byId.get(task.id) ?? [])
     }
     if (chosen.length === 0) return `${scope === 'hoy' ? 'Nada para hoy.' : 'No hay tareas pendientes.'}${warning}`
     return `${chosen.map((task) => `- ${describeTask(task)}`).join('\n')}${warning}`
@@ -565,7 +586,7 @@ export function createApp(deps: AppDeps) {
         return create(parsed.draft)
       case 'siguiente': {
         const { tasks, warning } = await loadTasks()
-        const next = nextTask(tasks, device, today())
+        const next = nextTask(tasks, device, today(), await planOrder(planDeps))
         return `${next ? `Sigue: ${describeTask(next)}` : 'No hay nada pendiente.'}${warning}`
       }
       case 'listar':
@@ -642,6 +663,11 @@ export function createApp(deps: AppDeps) {
       case 'manana': {
         const text = await routine.answer(pending, line)
         return text === null ? null : { text }
+      }
+      case 'propuesta': {
+        const reply = await proposals.answer(pending, line)
+        if (reply?.ask) question = reply.ask
+        return reply && { text: reply.text }
       }
       case 'guardar':
         if (/^(s|si|sí)$/i.test(line)) return { text: await create({ title: pending.title }) }
