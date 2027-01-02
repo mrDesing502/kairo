@@ -90,6 +90,8 @@ async function main() {
   }
   // Con la hora simulada no se leen los correos ni se llama a Claude de verdad.
   const google = env.n8n && !simulation ? { n8n: createN8nClient(env.n8n), run: runClaude } : null
+  // Con la hora simulada no se sale a la red; el teléfono no llama a Claude.
+  const morning = simulation ? null : { fetch, run: device === 'telefono' ? null : runClaude }
   // El ejecutor: solo en una computadora con cola, y nunca con la hora simulada.
   let work: WorkControl | undefined
   // Una por proceso: la que se muestra es la que comprueba el ejecutor. Solo en memoria.
@@ -139,7 +141,7 @@ async function main() {
   // Lo que se muestra mientras una orden sigue en curso; sin volver a poner el indicador.
   let announce = (text: string) => void process.stdout.write(`${text}\n`)
   const app = createApp({
-    store, local: store.local, clock, cloud, queue, google, outbox: store.outbox, sha256, device, newId: randomUUID,
+    store, local: store.local, clock, cloud, queue, google, morning, outbox: store.outbox, sha256, device, newId: randomUUID,
     now: simulation?.now ?? (() => new Date()), baseDir: process.env.INIT_CWD, simulation,
     history: store.history, dataFolder: folder, work, sessionKey, board, notifier,
     planner: simulation || device === 'telefono' ? null : runClaude,

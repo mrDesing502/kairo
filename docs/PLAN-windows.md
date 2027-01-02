@@ -98,7 +98,15 @@ Límites: solo en la CLI, no en el teléfono ni con `--ahora` o `--sin-trabajo`,
 
 ## Fase 3: Rutinas y memoria
 
-- [ ] Rutinas por frase y resumen de la mañana con clima y noticias.
+### Tarea 11: Clima y noticias — `feature/resumen-clima-y-noticias`
+
+- [x] El primer saludo completo del día trae el clima de hoy y hasta 5 noticias.
+
+`/iniciar-dia` añade al final del resumen el clima de la ciudad configurada (Open-Meteo, sin clave) y las noticias de las últimas 48 h de La Hora (Guatemala), Xataka y Genbeta (tecnología e IA), leídas por RSS. Claude (Haiku, sin herramientas, máximo 30 s) elige y resume los titulares; la fuente la pone Kairo. Sin Claude, o si falla, salen tal cual, alternando fuentes. `/clima` muestra el clima, `/clima ciudad <nombre>` y `/clima elegir <n>` lo configuran y `/clima quitar` lo olvida; la ciudad queda solo en este equipo, con las coordenadas a dos decimales. Las peticiones son GET, sin redirecciones ni datos del usuario aparte de lo que se busca y las coordenadas, con 10 s de plazo y 2 MB como máximo; cada fuente falla por separado con un aviso.
+
+Límites: solo en la CLI. Con `--ahora` no sale a la red y en el teléfono no llama a Claude. Las fuentes están fijas en el código y el pronóstico usa la hora de Guatemala. Solo se manda a Claude el titular, así que el resumen no dice más que él. Donde no se ha dado el saludo completo porque el día es de otro equipo, cada `/iniciar-dia` vuelve a leer las fuentes sin mostrarlas. Probado con pruebas automáticas y una vez en la PC contra los tres RSS, Open-Meteo («Antigua Guatemala») y Claude real, también en la CLI: `/clima` con una y con varias coincidencias, el saludo completo, el segundo sin noticias y `--ahora` sin red. Los fallos de red, el tope de tamaño y el plazo, solo simulados.
+
+- [ ] Rutinas por frase.
 - [ ] Conexión con Boost IA por su servidor local.
 
 ## En pausa
