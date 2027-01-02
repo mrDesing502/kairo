@@ -2,6 +2,12 @@ export * from './claude/digest.js'
 export * from './claude/planner.js'
 export * from './claude/runner.js'
 export * from './claude/work.js'
+export { answerFromNotes, type Answer } from './boost/answer.js'
+export {
+  atlasRunning, captureTarget, readNotes, saveCapture, type CaptureTarget, type SaveResult,
+} from './boost/client.js'
+export { noteTitle, searchNotes, type Note } from './boost/search.js'
+export { looksSecret } from './boost/secrets.js'
 export * from './config/env.js'
 export * from './config/paths.js'
 export * from './config/secrets.js'

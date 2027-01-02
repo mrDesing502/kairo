@@ -22,6 +22,7 @@ import {
   nextOccurrence,
   nextTask,
   parseCommand,
+  readMemoryPhrase,
   rankTasks,
   readDuration,
   readRoutineRequest,
@@ -46,6 +47,7 @@ import { createAccessCommands, type AccessQuestion, type AccessReply } from './a
 import { describeTask, elapsedText } from './format.js'
 import { createFlow, type FlowQuestion, type FlowReply } from './flow.js'
 import { createFocusCommands } from './focus.js'
+import { createMemoryCommands, type MemoryDeps, type MemoryQuestion } from './memory.js'
 import { createOrderCommands, type OrderQuestion, type OrderReply } from './orders.js'
 import { createOwnRoutineCommands, type OwnRoutineQuestion } from './own-routines.js'
 import { planNotice, planOrder, readjustPlan, showPlan } from './plan.js'
@@ -80,6 +82,8 @@ export type AppDeps = {
   google?: Pick<GoogleDeps, 'n8n' | 'run'> | null
   /** Clima y noticias; `null` o sin valor: no se sale a la red. */
   morning?: MorningDeps | null
+  /** La memoria de Boost IA; `null` o sin valor: no se sale a la red. */
+  memory?: MemoryDeps | null
   outbox: Outbox
   sha256: (text: string) => string
   device: Device
@@ -129,6 +133,7 @@ type Question =
   | ProposalQuestion
   | FlowQuestion
   | OwnRoutineQuestion
+  | MemoryQuestion
 
 const HELP = `Escribe lo que necesites, por ejemplo:
   anota pagar la luz mañana
@@ -147,6 +152,8 @@ const HELP = `Escribe lo que necesites, por ejemplo:
   cómo va el trabajo · sigue con el trabajo · deja el trabajo
   buenos días · buenas noches · mis prioridades · mis sugerencias · qué clima hace
   cuando diga modo estudio: empiezo leer, qué sigue · mis rutinas · deja la rutina
+  qué sé de <tema> · busca en mis notas <tema> (con Boost IA Atlas abierto)
+  guarda en mi memoria: <texto> (te muestro el destino y pregunto)
 Comandos: /entrar /sync /estado /lista /archivar <texto> /ayuda /salir
 Horario: /horario [25/5|50/10] · /enfoque [aceptar]
 Rutina: /iniciar-dia · /prioridades · /plan [reajustar] · /plan proponer · /cierre
@@ -189,7 +196,7 @@ const printable = (text: string) => text.replace(/[^\P{Cc}\n]/gu, ' ')
 
 export function createApp(deps: AppDeps) {
   const { store, local, clock, cloud, queue, google = null, morning = null, outbox, sha256, device, now, newId, baseDir = '', simulation } = deps
-  const { history, dataFolder, work, sessionKey, board, notifier, planner = null, announce } = deps
+  const { history, dataFolder, work, sessionKey, board, notifier, planner = null, announce, memory = null } = deps
   let question: Question | null = null
   let signedIn = false
   let background: Promise<unknown> = Promise.resolve()
@@ -341,6 +348,16 @@ export function createApp(deps: AppDeps) {
     }
     const text = verb === '' ? await showPlan(tasks, planDeps) : await readjustPlan(tasks, planDeps)
     return `${text}${warning}`
+  }
+
+  const notes = createMemoryCommands({
+    memory, device, simulated: simulation !== undefined, busy: working,
+    announce: announce && ((text) => announce(printable(text))),
+  })
+
+  function memoryReply({ text, ask }: { text: string; ask?: MemoryQuestion }): string {
+    if (ask) question = ask
+    return text
   }
 
   /** Guarda la pregunta que dejó el planificador. */
@@ -683,6 +700,8 @@ export function createApp(deps: AppDeps) {
   }
 
   async function phrase(line: string): Promise<string> {
+    const remembered = readMemoryPhrase(line)
+    if (remembered) return memoryReply(await notes.say(remembered))
     const managed = await own.say(line)
     if (managed) return ownReply(managed)
     // «en <proyecto>, …» solo es del flujo si la carpeta está aprobada; si no, sigue como siempre.
@@ -802,6 +821,10 @@ export function createApp(deps: AppDeps) {
       case 'rutina-guardar': {
         const text = await own.answer(pending, line)
         return text === null ? null : { text }
+      }
+      case 'memoria-guardar': {
+        const reply = await notes.answer(pending, line)
+        return reply && { text: memoryReply(reply) }
       }
       case 'guardar':
         if (/^(s|si|sí)$/i.test(line)) return { text: await create({ title: pending.title }) }
