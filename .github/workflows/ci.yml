@@ -27,6 +27,24 @@ jobs:
       - run: npm test
       - run: npm run build
 
+  # Solo en los PR: cada minuto de Windows gasta dos de los gratuitos.
+  # Lint y tipos no dependen del sistema y ya los revisa `check`.
+  windows:
+    if: github.event_name == 'pull_request'
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+
   database:
     runs-on: ubuntu-latest
     timeout-minutes: 15

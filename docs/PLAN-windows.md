@@ -122,6 +122,18 @@ Límites: 20 rutinas, 10 pasos y 500 caracteres por definición. Quedan solo en 
 
 Límites: solo en la CLI de la computadora; el teléfono y `--ahora` lo dicen sin usar la red, y no son pasos de rutina. Hasta 5.000 caracteres por captura. Lo que parece una contraseña, clave o token no se guarda, pero el filtro solo reconoce las formas habituales: hay que leer el texto antes del «sí». Si el envío falla a medias, no se reintenta: hay que revisar la Bandeja. La búsqueda es por palabras, no por significado, y a la respuesta de Claude se le quitan las direcciones web. Las notas elegidas se envían a Claude; no se sincronizan ni se guardan en Kairo. Probado con pruebas automáticas (Boost IA y Claude simulados) y en la PC con la app abierta y Claude real: una consulta, un guardado rechazado con «no», uno parado por llevar un token y uno aceptado. En Windows, Boost IA escuchaba solo en `::1`: por eso se usa `localhost`. No se probó en la Mac.
 
+## Fase 4: Protección del trabajo
+
+### Tarea 14: Pruebas en Windows y Mac — `feature/pruebas-windows-y-mac`
+
+- [x] GitHub corre las pruebas y la compilación en Windows en cada PR.
+- [x] En Mac, en los PR hacia `main` o a pedido, subiendo una etiqueta `mac-*`.
+- [ ] Primera ejecución en verde en Windows (con el PR) y en Mac (con la primera etiqueta).
+
+El repositorio es privado y los minutos gratuitos son limitados: uno de Windows cuenta como dos y uno de Mac como diez. Por eso Mac no corre en cada cambio y Windows no se repite al fusionar. Lint y tipos se revisan solo en Linux.
+
+Límites: las pruebas con OpenBoard real se omiten en GitHub, así que esto no sustituye probar el puente y los avisos en la Mac. En Windows, una prueba de `claude/work.test.ts` falla si la carpeta temporal es muy profunda (falló con 89 caracteres y pasó con 43), por el largo de las rutas.
+
 ## En pausa
 
 | Qué | Qué espera |
