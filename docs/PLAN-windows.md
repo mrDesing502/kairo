@@ -124,15 +124,14 @@ Límites: solo en la CLI de la computadora; el teléfono y `--ahora` lo dicen si
 
 ## Fase 4: Protección del trabajo
 
-### Tarea 14: Pruebas en Windows y Mac — `feature/pruebas-windows-y-mac`
+### Tarea 14: Pruebas en Windows — `feature/pruebas-windows-y-mac`
 
 - [x] GitHub corre las pruebas y la compilación en Windows en cada PR.
-- [x] En Mac, en los PR hacia `main` o a pedido, subiendo una etiqueta `mac-*`.
-- [ ] Primera ejecución en verde en Windows (con el PR) y en Mac (con la primera etiqueta).
+- [x] Primera ejecución en verde en Windows (PR 38).
 
-El repositorio es privado y los minutos gratuitos son limitados: uno de Windows cuenta como dos y uno de Mac como diez. Por eso Mac no corre en cada cambio y Windows no se repite al fusionar. Lint y tipos se revisan solo en Linux.
+El repositorio es privado y los minutos gratuitos son limitados: uno de Windows cuenta como dos. Por eso Windows no se repite al fusionar. Lint y tipos se revisan solo en Linux.
 
-Límites: las pruebas con OpenBoard real se omiten en GitHub, así que esto no sustituye probar el puente y los avisos en la Mac. En Windows, una prueba de `claude/work.test.ts` falla si la carpeta temporal es muy profunda (falló con 89 caracteres y pasó con 43), por el largo de las rutas.
+Límites: las pruebas con OpenBoard real se omiten en GitHub, así que esto no sustituye probar el puente a mano. En Windows, una prueba de `claude/work.test.ts` falla si la carpeta temporal es muy profunda (falló con 89 caracteres y pasó con 43), por el largo de las rutas.
 
 ## En pausa
 
@@ -140,5 +139,6 @@ Límites: las pruebas con OpenBoard real se omiten en GitHub, así que esto no s
 |---|---|
 | OpenBoard en Windows | Que el puente esté probado en la Mac |
 | Kairo sin Terminal y sesión en el Llavero | La Mac |
+| Pruebas en Mac desde GitHub (cada minuto cuenta como diez) | Que se retome la Mac; por ahora solo Windows |
 | Avisos en el celular y pruebas de la app | Supabase y Firebase |
 | Calendario y correos reales | Cuenta de Google conectada |
