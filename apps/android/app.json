@@ -16,6 +16,8 @@
       "expo-secure-store",
       "expo-font",
       ["expo-splash-screen", { "backgroundColor": "#080818" }]
-    ]
+    ],
+    "extra": { "eas": { "projectId": "3160c90c-40cd-4f91-b32f-9021c64ef703" } },
+    "owner": "mrdesing502"
   }
 }
