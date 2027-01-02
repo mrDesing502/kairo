@@ -1,0 +1,100 @@
+name: APK
+
+# Solo a pedido: con una etiqueta `apk-*` o desde la pestaña Actions (esto último,
+# cuando el archivo ya está en `main`). Gasta minutos de GitHub Actions.
+on:
+  push:
+    tags: ['apk-*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      EXPO_NO_TELEMETRY: 1
+      EXPO_PUBLIC_SUPABASE_URL: ${{ vars.EXPO_PUBLIC_SUPABASE_URL }}
+      EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY: ${{ vars.EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY }}
+    steps:
+      - name: Comprobar que no falta configuración
+        env:
+          HAS_SECRETS: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' && secrets.ANDROID_KEYSTORE_PASSWORD != '' && secrets.ANDROID_KEY_ALIAS != '' && secrets.ANDROID_KEY_PASSWORD != '' }}
+        run: |
+          if [ -z "$EXPO_PUBLIC_SUPABASE_URL" ] || [ -z "$EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY" ] || [ "$HAS_SECRETS" != true ]; then
+            echo "::error::Faltan variables o secretos. Mira apps/android/README.md."
+            exit 1
+          fi
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run core -w @kairo/android
+      # Android no deja instalar un número menor que el instalado; el APK de EAS lleva el 1.
+      - name: Numerar la versión
+        working-directory: apps/android
+        run: |
+          jq --argjson code "$((GITHUB_RUN_NUMBER + 1))" '.expo.android.versionCode = $code' app.json > app.tmp
+          mv app.tmp app.json
+      - name: Generar el proyecto de Android
+        working-directory: apps/android
+        run: npx expo prebuild --platform android --no-install
+      # Solo procesadores de teléfono: sin los de emulador tarda y pesa menos.
+      - name: Compilar
+        working-directory: apps/android/android
+        run: ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=arm64-v8a,armeabi-v7a
+      - uses: actions/upload-artifact@v7
+        with:
+          name: apk-sin-firmar
+          path: apps/android/android/app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+          retention-days: 1
+
+  # Aparte, para que el código de las dependencias nunca esté en la misma máquina que la llave.
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      # Huella pública de la llave. Con otra, Android no actualizaría la app instalada.
+      CERT_SHA256: e328473bed61387a67d19f92886487035f9d8dde910f59bac0cdf5e5654cf6e0
+      TAG: ${{ github.ref_type == 'tag' && github.ref_name || format('apk-manual-{0}', github.run_number) }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: apk-sin-firmar
+      - name: Firmar y comprobar la firma
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          tools="$ANDROID_HOME/build-tools/37.0.0"
+          keystore="$RUNNER_TEMP/kairo.jks"
+          trap 'rm -f "$keystore"' EXIT
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$keystore"
+          "$tools/apksigner" sign --ks "$keystore" --ks-key-alias "$KEY_ALIAS" \
+            --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEY_PASSWORD \
+            --out kairo.apk app-release.apk
+          "$tools/zipalign" -c -P 16 4 kairo.apk
+          "$tools/apksigner" verify --print-certs kairo.apk | tee certs.txt
+          if ! grep -qi "certificate SHA-256 digest: $CERT_SHA256" certs.txt; then
+            echo "::error::La firma no es la de la app instalada."
+            exit 1
+          fi
+      - name: Publicar en Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$TAG" kairo.apk --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "Kairo para Android ($TAG)" \
+            --notes "Commit $GITHUB_SHA. SHA-256 del archivo: $(sha256sum kairo.apk | cut -d' ' -f1)"
