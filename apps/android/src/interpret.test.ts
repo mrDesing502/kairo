@@ -55,3 +55,16 @@ describe('duración y tiempo', () => {
     },
   )
 })
+
+describe('flujo de trabajo', () => {
+  it.each(['en kairo, arregla el login', 'en Mi Tienda: cambia el título', 'cómo va el trabajo', 'sigue con el trabajo', 'deja el trabajo'])(
+    '«%s» solo va en la terminal',
+    (text) => {
+      expect(read(text)).toMatchObject({ ok: false, message: expect.stringContaining('terminal') })
+    },
+  )
+
+  it.each(['en la tarde, comprar pan', 'en 2 horas, llamar a Ana', 'anota en kairo, arregla el login'])('«%s» sigue siendo tarea', (text) => {
+    expect(read(text)?.ok).toBe(true)
+  })
+})

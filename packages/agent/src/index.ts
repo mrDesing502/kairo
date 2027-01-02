@@ -29,6 +29,8 @@ export {
   commandProof, deriveCommandKey, forgetYes, MIN_COMMAND_KEY, rememberYes, removeCommandKey, saidYes, saveCommandKey,
 } from './project/command-approval.js'
 export { COMMIT_ACTION, commitSchema } from './project/commit.js'
+export { hasTestScript, isApprovedProject } from './project/flow-support.js'
+export { claudeFailed, grantOpus, noteClaudeError, takeOpus } from './project/opus.js'
 export { readOutput } from './project/output.js'
 export { rememberRequest, setRequestUsed, wasRequestedHere } from './project/requests.js'
 export {
