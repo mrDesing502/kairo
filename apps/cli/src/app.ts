@@ -1,4 +1,6 @@
 import {
+  hasTestScript,
+  isApprovedProject,
   readOutput,
   type GoogleDeps,
   type History,
@@ -40,6 +42,7 @@ import {
 import { createCommandKeyCommands, type CommandKeyQuestion, type CommandKeyReply } from './command-key.js'
 import { createAccessCommands, type AccessQuestion, type AccessReply } from './access.js'
 import { describeTask, elapsedText } from './format.js'
+import { createFlow, type FlowQuestion, type FlowReply } from './flow.js'
 import { createFocusCommands } from './focus.js'
 import { createOrderCommands, type OrderQuestion, type OrderReply } from './orders.js'
 import { planNotice, planOrder, readjustPlan, showPlan } from './plan.js'
@@ -118,6 +121,7 @@ type Question =
   | RoutineQuestion
   | AccessQuestion
   | ProposalQuestion
+  | FlowQuestion
 
 const HELP = `Escribe lo que necesites, por ejemplo:
   anota pagar la luz mañana
@@ -132,6 +136,8 @@ const HELP = `Escribe lo que necesites, por ejemplo:
   anota sacar la basura cada lunes a las 7 de la noche (también: cada día, cada mes el 5)
   organiza mi día · me atrasé · ayúdame a planear mi día
   divide el informe en partes (al proponer o dividir puedes añadir «con Opus»)
+  en <proyecto>, <pedido> (hasta el push, paso a paso; admite «con Opus» al final)
+  cómo va el trabajo · sigue con el trabajo · deja el trabajo
 Comandos: /entrar /sync /estado /lista /archivar <texto> /ayuda /salir
 Horario: /horario [25/5|50/10] · /enfoque [aceptar]
 Rutina: /iniciar-dia · /prioridades · /plan [reajustar] · /plan proponer · /cierre
@@ -201,6 +207,14 @@ export function createApp(deps: AppDeps) {
   /** Con sesión, la pasada del tablero trae antes lo de otros equipos y envía después lo que cambie. */
   const boardCloud = () => (cloud && signedIn ? { before: () => cloud.syncNow(), after: syncLater } : undefined)
 
+  /** La cola, o el motivo por el que no se puede usar. */
+  async function remote(): Promise<OrderQueue | string> {
+    if (!cloud || !queue) return NO_CLOUD
+    if (!signedIn) return 'Necesitas conexión y haber entrado: usa /entrar.'
+    await background
+    return queue
+  }
+
   const commandKey = createCommandKeyCommands({ local, device })
   const orders = createOrderCommands({
     device,
@@ -210,13 +224,36 @@ export function createApp(deps: AppDeps) {
     now,
     newId,
     syncLater,
-    async remote() {
-      if (!cloud || !queue) return NO_CLOUD
-      if (!signedIn) return 'Necesitas conexión y haber entrado: usa /entrar.'
-      await background
-      return queue
+    remote,
+  })
+
+  /** Por qué aquí no se trabaja en proyectos; `null` si se puede. */
+  function noFlow(): string | null {
+    if (device === 'telefono') return 'El teléfono no trabaja en proyectos: pídelo en la PC o la Mac. No anoté nada.'
+    if (simulation) return 'Con --ahora no trabajo en proyectos. No anoté nada.'
+    if (!cloud || !queue) return NO_CLOUD
+    if (!work) return 'Este equipo no ejecuta órdenes ahora (--sin-trabajo). No anoté nada.'
+    return signedIn ? null : 'Para trabajar en un proyecto hay que entrar: usa /entrar. No anoté nada.'
+  }
+
+  const flow = createFlow({
+    local,
+    outbox,
+    newId,
+    syncLater,
+    orders,
+    remote,
+    unavailable: noFlow,
+    project: {
+      exists: async (name) => dataFolder !== undefined && isApprovedProject({ local, dataFolder }, name),
+      hasTests: async (name) => dataFolder !== undefined && hasTestScript({ local, dataFolder }, name),
     },
   })
+
+  function flowReply({ text, ask }: FlowReply): Reply {
+    if (ask) question = ask
+    return { text }
+  }
 
   const focus = createFocusCommands({ store, local, clock, device, now, newId, syncLater })
   const timer = createTimer({ store, clock, device, now, newId, syncLater })
@@ -257,9 +294,14 @@ export function createApp(deps: AppDeps) {
     board?.tick(boardCloud())
     // Con la contraseña a medio escribir no se muestra nada: queda para el tic siguiente.
     if (question && SECRET.includes(question.kind)) return []
-    const notices = [...(work?.notices() ?? []), ...(board?.notices() ?? []), ...(notifier?.notices() ?? []), ...(await routine.reminders())]
+    // Antes que los avisos: los de sus órdenes los da el flujo.
+    await flow.load()
+    const notices = [...(work?.notices(flow.claim) ?? []), ...(board?.notices() ?? []), ...(notifier?.notices() ?? []), ...(await routine.reminders())]
     // Si el plan no se puede comparar, lo demás sale igual.
-    return [...notices, ...(await planNotice(planDeps).catch(() => []))]
+    const plan = await planNotice(planDeps).catch(() => [])
+    // Su pregunta no pisa otra: espera a un tic sin ninguna.
+    const next = question ? null : await flow.tick().catch(() => null)
+    return [...notices, ...plan, ...(next ? [flowReply(next).text] : [])]
   }
 
   async function planCommand(argument: string, model: PlannerModel = 'sonnet'): Promise<string> {
@@ -579,10 +621,13 @@ export function createApp(deps: AppDeps) {
       case '/aprobar':
         return ordersReply(await orders.approve(argument))
       case '/rechazar':
+        flow.refresh()
         return ordersReply(await orders.reject(argument))
       case '/cancelar':
+        flow.refresh()
         return ordersReply(await orders.cancel(argument))
       case '/confirmar':
+        flow.refresh()
         return ordersReply(await orders.confirm(argument))
       default:
         return { text: `No conozco ese comando. Escribe /ayuda.` }
@@ -590,6 +635,9 @@ export function createApp(deps: AppDeps) {
   }
 
   async function phrase(line: string): Promise<string> {
+    // «en <proyecto>, …» solo es del flujo si la carpeta está aprobada; si no, sigue como siempre.
+    const flowed = await flow.say(line)
+    if (flowed) return flowReply(flowed).text
     const parsed = parseCommand(line, now())
     switch (parsed.kind) {
       case 'crear':
@@ -647,6 +695,7 @@ export function createApp(deps: AppDeps) {
       }
       const state = await cloud.syncNow()
       work?.start()
+      flow.refresh()
       const key = sessionKey ? `\n${showSessionKey(sessionKey.phrase)}` : ''
       return { text: `Entraste. ${STATE_TEXT[state]}${key}` }
     }
@@ -673,7 +722,14 @@ export function createApp(deps: AppDeps) {
       case 'vault':
       case 'preferencias':
         return accessReply(await access.answer(pending, line))
+      case 'flujo': {
+        const reply = await flow.answer(pending, line)
+        return reply && flowReply(reply)
+      }
       case 'aprobar':
+        // La que mostró el flujo no se traga otras líneas: siguen su camino y la aprobación queda pendiente.
+        if (pending.flow && !/^(sí|si|no)[.!]?$/i.test(line.normalize('NFC'))) return null
+        return ordersReply(await orders.answer(pending, line))
       case 'reintentar':
         return ordersReply(await orders.answer(pending, line))
       case 'empezar':

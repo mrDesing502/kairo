@@ -24,7 +24,8 @@ import { oneLine, quoted, render, renderChanges, renderCommand, renderCommandSum
 /** Preguntas que esperan un «sí». */
 /** `hash`: la firma de lo que se mostró. */
 export type OrderQuestion =
-  | { kind: 'aprobar'; approvalId: string; hash: string }
+  /** `flow`: la mostró el flujo de trabajo, y solo la contestan «sí» o «no». */
+  | { kind: 'aprobar'; approvalId: string; hash: string; flow?: true }
   | { kind: 'reintentar'; orderId: string }
   | KeyNeeded
 
@@ -32,7 +33,8 @@ export type OrderQuestion =
 export type KeyNeeded = { kind: 'clave-comando' | 'clave-sesion'; approvalId: string; hash: string }
 
 /** `hidden`: la siguiente línea no debe verse al escribirla. */
-export type OrderReply = { text: string; ask?: OrderQuestion; hidden?: boolean }
+/** `offline`: falló la nube y se puede reintentar. */
+export type OrderReply = { text: string; ask?: OrderQuestion; hidden?: boolean; offline?: boolean }
 
 type Deps = {
   /** Este equipo. */
@@ -59,6 +61,13 @@ const COMMAND_ERRORS: Partial<Record<Invalid, string>> = {
   comando_no_guardable: 'El comando tiene caracteres que no se pueden guardar.',
   operador_de_consola:
     'No hay consola: no hay tuberías ni encadenado (| & ; < > `). Pide un comando cada vez o pon ese carácter entre comillas.',
+}
+/** Por qué un pedido de `/commit`, `/push` o `/ejecutar` no vale; `null` si vale. */
+export function requestProblem(request: string): string | null {
+  const parsed = parseWorkRequest(request)
+  if (parsed.kind !== 'invalido') return null
+  if (request.startsWith('/commit')) return COMMIT_USAGE
+  return COMMAND_ERRORS[parsed.reason] || COMMAND_USAGE
 }
 /** La vista propia de cada acción. Si el contenido no tiene su forma exacta, se muestra entero con `render`. */
 const VIEWS = new Map([[APPLY_ACTION, renderChanges], [COMMIT_ACTION, renderCommit], [PUSH_ACTION, renderPush], [COMMAND_ACTION, renderCommand]])
@@ -154,7 +163,7 @@ export function createOrderCommands({ device, local, outbox, sha256, now, newId,
     try {
       return await work(queue)
     } catch (error) {
-      return { text: explain(error) }
+      return { text: explain(error), offline: true }
     }
   }
 
@@ -226,21 +235,53 @@ export function createOrderCommands({ device, local, outbox, sha256, now, newId,
   const orderOf = async (queue: OrderQueue, approval: Approval) =>
     (await queue.orders()).find((each) => each.id === approval.orderId)
 
-  async function note(input: Parameters<typeof createOrder>[0]): Promise<OrderReply> {
+  /** `id`: el que el flujo de trabajo guardó antes, para no duplicar la orden. */
+  async function note(input: Parameters<typeof createOrder>[0], id = newId()): Promise<OrderReply & { noted: boolean }> {
     let order: NewOrder
     try {
-      order = createOrder(input, { id: newId(), createdAt: now().toISOString(), from: device })
+      order = createOrder(input, { id, createdAt: now().toISOString(), from: device })
     } catch {
-      return { text: 'No pude anotar la orden: el pedido va de 1 a 4000 caracteres y el proyecto hasta 200.' }
+      return { text: 'No pude anotar la orden: el pedido va de 1 a 4000 caracteres y el proyecto hasta 200.', noted: false }
     }
     // Antes que la bandeja: el ejecutor solo prepara lo anotado en su equipo.
     if (order.type === 'trabajo' && order.device === device) await rememberRequest(local, order, sha256)
     await outbox.add(order)
     syncLater()
-    return { text: `Orden anotada: ${describeOrder(order)}` }
+    return { text: `Orden anotada: ${describeOrder(order)}`, noted: true }
+  }
+
+  async function cancelOrder(queue: OrderQueue, order: Order): Promise<string> {
+    const effects = (await queue.cancel(order.id)) ? ' Ojo: ya había empezado a tener efectos.' : ''
+    return `Cancelada: ${describeOrder(order)}${effects}`
   }
 
   return {
+    /** Una orden «trabajo» del flujo, por el mismo camino que `/pedir`, `/commit`, `/push` y `/ejecutar`. */
+    start: (id: string, project: string, request: string) => note({ type: 'trabajo', project, request }, id),
+
+    /** Lo de `/cancelar` para la orden del flujo. `closed`: ya no queda nada abierto. */
+    async cancelWork(id: string): Promise<{ closed: boolean; text: string }> {
+      // Puede que siga en la bandeja: se intenta enviar antes de buscarla.
+      syncLater()
+      let closed = false
+      const reply = await online(async (queue) => {
+        const unsent = (await outbox.pending()).some((each) => each.id === id)
+        const order = (await queue.orders()).find((each) => each.id === id)
+        if (!order) {
+          closed = !unsent
+          return { text: unsent ? 'La orden todavía no salió de este equipo: prueba con conexión.' : 'No encontré su orden en la nube.' }
+        }
+        if (FINISHED.includes(order.status)) {
+          closed = true
+          return { text: `Su orden ya había terminado.${order.effectStarted ? ' Ojo: tuvo efectos.' : ''}` }
+        }
+        const text = await cancelOrder(queue, order)
+        closed = true
+        return { text }
+      })
+      return { closed, text: reply.text }
+    },
+
     async create(argument: string): Promise<OrderReply> {
       return argument ? note(parseRequest(argument)) : { text: USAGE }
     },
@@ -323,8 +364,7 @@ export function createOrderCommands({ device, local, outbox, sha256, now, newId,
     cancel: (ref: string) =>
       withOrder(ref, '/cancelar', async (queue, order) => {
         if (FINISHED.includes(order.status)) return { text: 'Esa orden ya terminó.' }
-        const effects = (await queue.cancel(order.id)) ? ' Ojo: ya había empezado a tener efectos.' : ''
-        return { text: `Cancelada: ${describeOrder(order)}${effects}` }
+        return { text: await cancelOrder(queue, order) }
       }),
 
     confirm: (ref: string) =>

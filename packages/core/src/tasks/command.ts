@@ -2,6 +2,7 @@ import { DESCRIBES, extractDue, startsWithDate } from './dates.js'
 import type { TaskFields } from './task.js'
 import { findDuration, readDuration } from './duration.js'
 import { fold, NUMBER, toNumber, UNSURE } from './text.js'
+import { skip, slice, stripWake, type Phrase } from './wake.js'
 
 export type FocusAction = 'pausar' | 'terminar' | 'reanudar' | 'dia_libre'
 
@@ -30,28 +31,11 @@ export type Command =
 export type Delay = { minutes: number } | 'manana'
 
 const MAX_INPUT = 500
-const WAKE = /^(?:(?:oye|hey) )?kairo(?![a-z])[\s,:.]*/
 const URGENT = /^urgente(?![a-z])/
 const ASSIGNEE = /^para (?:(?<mac>la mac(?: mini)?)|(?<pc>la pc)|(?<telefono>el (?:telefono|celular)))(?![a-z])/
 const CREATE =
   /^(?<verb>anota(?:me)?|apunta(?:me)?|recuerdame|agrega(?:me)?|anade|(?:crea )?(?:una )?(?:nueva tarea|tarea nueva)|crea una tarea)(?![a-z])/
-const SEPARATOR = /^[\s,:;.]*/
 const INFINITIVE = /^\p{L}+(?:ar|er|ir)(?:me|te|se|nos|le|les|lo|la|los|las)*(?![\p{L}])/u
-
-/** Texto original y su versión plegada, con los mismos índices. */
-type Phrase = { text: string; norm: string }
-
-const slice = ({ text, norm }: Phrase, start: number, end = text.length): Phrase => ({
-  text: text.slice(start, end),
-  norm: norm.slice(start, end),
-})
-
-function skip(phrase: Phrase, pattern: RegExp): { rest: Phrase; match: RegExpExecArray } | null {
-  const match = pattern.exec(phrase.norm)
-  if (!match) return null
-  const after = slice(phrase, match[0].length)
-  return { rest: slice(after, SEPARATOR.exec(after.norm)?.[0].length ?? 0), match }
-}
 
 const SPAN = `(?:(?<amount>${NUMBER}) (?<unit>minutos?|min|horas?)|(?<half>media hora)|(?<quarter>un cuarto de hora))`
 const MAX_SPAN = 1440
@@ -381,8 +365,7 @@ export function parseCommand(text: string, now: Date): Command {
   if (text.length > MAX_INPUT) return { kind: 'desconocido', text }
   const clean = text.normalize('NFC').replace(/\s+/g, ' ').trim()
   const whole: Phrase = { text: clean, norm: fold(clean) }
-  const awake = skip(whole, WAKE)?.rest ?? whole
-  const phrase = skip(awake, /^por favor(?![a-z])/)?.rest ?? awake
+  const phrase = stripWake(whole)
 
   // «recuérdame mañana» como frase completa pospone; con algo detrás, crea.
   const snooze = parseSnooze(phrase)

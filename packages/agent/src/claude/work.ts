@@ -12,6 +12,7 @@ import { saidYes } from '../project/command-approval.js'
 import { COMMIT_ACTION, proposeCommit, runCommit } from '../project/commit.js'
 import { copiesFolder, makeCopy, sweepCopies } from '../project/copy.js'
 import { createGit } from '../project/git.js'
+import { noteClaudeError, takeOpus } from '../project/opus.js'
 import { findProject, headCommit, rejectLocalPrograms } from '../project/project.js'
 import { rememberProposal } from '../project/proposals.js'
 import { proposePush, PUSH_ACTION, runPush, type PushOptions } from '../project/push.js'
@@ -92,11 +93,13 @@ export function createProjectWork(deps: ProjectWorkDeps) {
     try {
       const root = realpathSync.native(copy.root)
       const tools = createProjectTools({ root, check: await access.checker(project, root), signal, denied })
+      // Se gasta antes de llamar: el permiso vale una preparación, salga como salga.
+      const model = (await takeOpus(local, order.id)) ? 'opus' : 'sonnet'
       const reply = await run({
         prompt: promptFor(order.request),
         system: system(root),
         tools: { builtin: ['Read', 'Edit', 'Write'], own: [tools.buscar], authorize: tools.authorize },
-        model: 'sonnet',
+        model,
         maxTurns,
         signal,
       })
@@ -104,6 +107,8 @@ export function createProjectWork(deps: ProjectWorkDeps) {
         if (reply.reason === 'limite') return { kind: 'reintentar', delaySeconds: RETRY_SECONDS }
         // Lo decide el ejecutor, que es quien abortó.
         if (reply.reason === 'cancelado') throw new Error('Cancelado')
+        // Solo un error suyo: con él, el flujo de trabajo ofrece Opus.
+        if (reply.reason === 'error') await noteClaudeError(local, order.id)
         return done('fallida', reply.detail)
       }
       summary = reply.text

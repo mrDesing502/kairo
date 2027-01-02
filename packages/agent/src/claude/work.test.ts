@@ -15,6 +15,8 @@ import { rememberRequest } from '../project/requests.js'
 import { createSessionKey, deriveSessionKey, sessionProof, type SessionKey } from '../project/session-key.js'
 import type { ClaudeOptions, ClaudeResult } from './runner.js'
 import { createProjectWork } from './work.js'
+import { hasTestScript, isApprovedProject } from '../project/flow-support.js'
+import { claudeFailed, grantOpus } from '../project/opus.js'
 
 let base: string
 let projects: string
@@ -847,5 +849,62 @@ describe('copias viejas', () => {
     await work(fakeClaude(() => {}).run).sweep()
     expect(readdirSync(folder).sort()).toEqual(['copia-Enlace', 'copia-Nueva1', 'otra-cosa'])
     expect(statSync(join(outside, 'importante.txt')).isFile()).toBe(true)
+  })
+})
+
+describe('pedir: Opus solo con permiso de este equipo', { timeout: 60_000 }, () => {
+  it('por omisión usa Sonnet; el permiso vale una preparación y se gasta antes de llamar', async () => {
+    createRepo({ 'a.txt': 'a\n' })
+    const models: (string | undefined)[] = []
+    const spentBefore: boolean[] = []
+    const run = async (opts: ClaudeOptions): Promise<ClaudeResult> => {
+      models.push(opts.model)
+      spentBefore.push(!(values.get('permisos-opus') ?? '').includes(order().id))
+      return { ok: true, text: 'Nada.' }
+    }
+    await work(run).execute(job().value)
+    await grantOpus(local, order().id)
+    askAgain()
+    await work(run).execute(job().value)
+    askAgain()
+    await work(run).execute(job().value)
+    expect(models).toEqual(['sonnet', 'opus', 'sonnet'])
+    expect(spentBefore).toEqual([true, true, true])
+  })
+
+  it('el permiso de otra orden no sirve', async () => {
+    createRepo({ 'a.txt': 'a\n' })
+    await grantOpus(local, '22222222-2222-4222-8222-222222222222')
+    const { claude } = await propose(() => {})
+    expect(claude.seen[0]?.model).toBe('sonnet')
+  })
+
+  it.each<[Extract<ClaudeResult, { ok: false }>['reason'], boolean]>([
+    ['error', true],
+    ['limite', false],
+    ['sin_sesion', false],
+  ])('apunta el fallo de Claude solo si es un error suyo: %s', async (reason, noted) => {
+    createRepo({ 'a.txt': 'a\n' })
+    await work(fakeClaude(() => {}, { ok: false, reason, detail: 'x' }).run).execute(job().value)
+    expect(await claudeFailed(local, order().id)).toBe(noted)
+  })
+
+  it('un rechazo de las reglas no cuenta como error de Claude', async () => {
+    mkdirSync(project, { recursive: true })
+    failed((await propose(() => {})).outcome)
+    expect(await claudeFailed(local, order().id)).toBe(false)
+  })
+
+  it('dice si hay guion de pruebas, solo en una carpeta aprobada', async () => {
+    const where = { local, dataFolder: join(base, 'datos') }
+    put(project, 'package.json', JSON.stringify({ scripts: { test: 'vitest run' } }))
+    expect(await isApprovedProject(where, 'JUGUETE')).toBe(true)
+    expect(await isApprovedProject(where, 'otro')).toBe(false)
+    expect(await isApprovedProject(where, '..')).toBe(false)
+    expect(await hasTestScript(where, 'juguete')).toBe(true)
+    put(project, 'package.json', JSON.stringify({ scripts: { build: 'tsc' } }))
+    expect(await hasTestScript(where, 'juguete')).toBe(false)
+    put(project, 'package.json', '{')
+    expect(await hasTestScript(where, 'juguete')).toBe(false)
   })
 })
