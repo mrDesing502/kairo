@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
 import { createOpenboardBridge } from './bridge.js'
-import { createOpenboardClient, OpenboardError } from './client.js'
+import { OpenboardClient, OpenboardError } from './client.js'
 import { fromCard, fromTask } from './map.js'
 import type { Card } from './schemas.js'
 import type { TaskBoard } from './task-board.js'
@@ -28,11 +28,11 @@ async function world() {
   const env = { ...process.env, HOME: folder, USERPROFILE: folder, APPDATA: folder, LOCALAPPDATA: folder, XDG_DATA_HOME: folder }
   let boards = 0
   let file = ''
-  let real = createOpenboardClient({ program, store: join(folder, 'x.db'), env })
+  let real = new OpenboardClient({ program, store: join(folder, 'x.db'), env })
   async function newBoard() {
     file = join(folder, `tablero${(boards += 1)}.db`)
     writeFileSync(file, '')
-    real = createOpenboardClient({ program, store: file, env })
+    real = new OpenboardClient({ program, store: file, env })
     await real.check()
   }
   await newBoard()
@@ -54,7 +54,7 @@ async function world() {
 
   const api = new Proxy({} as TaskBoard, {
     get: (_target, name: keyof TaskBoard) => {
-      const method = real[name] as (...args: unknown[]) => Promise<unknown>
+      const method = (real[name] as (...args: unknown[]) => Promise<unknown>).bind(real)
       if (!(WRITES as readonly string[]).includes(name)) return method
       return (...args: unknown[]) => guarded(new OpenboardError('sin_respuesta', 'corte'), () => method(...args))
     },

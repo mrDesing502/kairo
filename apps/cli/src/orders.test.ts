@@ -1,5 +1,5 @@
 import { createMemoryOutbox, type Approval, type Device, type Order, type OrderQueue } from '@kairo/core'
-import { createProjectWork, createSqliteStore, type Job, type SqliteStore } from '@kairo/agent'
+import { createProjectWork, SqliteStore, type Job } from '@kairo/agent'
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -17,7 +17,7 @@ beforeEach(async () => {
   base = realpathSync.native(mkdtempSync(join(tmpdir(), 'kairo-pedido-')))
   mkdirSync(join(base, 'proyectos', 'juguete'), { recursive: true })
   writeFileSync(join(base, 'proyectos', 'juguete', 'a.js'), '\n')
-  store = createSqliteStore(join(base, 'kairo.sqlite'))
+  store = new SqliteStore(join(base, 'kairo.sqlite'))
   await store.local.set('carpetas', JSON.stringify([join(base, 'proyectos')]))
 })
 afterEach(() => {
@@ -92,7 +92,7 @@ describe('órdenes pedidas en este equipo', () => {
   it('la creada aquí se puede preparar, también tras reiniciar', async () => {
     const order = await ask('pc')
     store.close()
-    store = createSqliteStore(join(base, 'kairo.sqlite'))
+    store = new SqliteStore(join(base, 'kairo.sqlite'))
     const { outcome, asked } = await run(order)
     expect(outcome).toEqual({ kind: 'espera_aprobacion' })
     expect(asked).toHaveLength(1)

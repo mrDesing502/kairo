@@ -3,7 +3,7 @@
  * por la entrada estándar: ni se ejecuta ni se ve en la lista de procesos.
  */
 import { win32 } from 'node:path'
-import { clean, createProcessNotifier, type Notifier, type NotifierOptions } from './notifier.js'
+import { clean, ProcessNotifier, type Notice, type NotifierOptions } from './notifier.js'
 
 /** Windows rechaza los avisos de más de 5 KB, y en pantalla caben unas pocas líneas. */
 const MAX_CHARS = 300
@@ -38,19 +38,24 @@ function fit(text: string) {
   return chars.length > MAX_CHARS ? `${chars.slice(0, MAX_CHARS - 1).join('')}…` : chars.join('')
 }
 
-export function createWindowsNotifier(options: NotifierOptions = {}): Notifier {
-  const root = (options.env ?? process.env).SystemRoot ?? 'C:\\Windows'
-  return createProcessNotifier(
-    {
-      program: win32.join(root, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
-      passedEnv: ['SystemRoot', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'TEMP', 'TMP'],
-      failed:
-        'Avisos: Windows no pudo mostrar la notificación. Revisa Configuración → Sistema → Notificaciones. Los recordatorios siguen saliendo aquí.',
-      command: ({ title, body }) => ({
-        args: ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', ENCODED],
-        input: Buffer.from(JSON.stringify({ title: fit(title), body: fit(body) }), 'utf8').toString('base64'),
-      }),
-    },
-    options,
-  )
+export class WindowsNotifier extends ProcessNotifier {
+  constructor(options: NotifierOptions = {}) {
+    const root = (options.env ?? process.env).SystemRoot ?? 'C:\\Windows'
+    super(
+      {
+        program: win32.join(root, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
+        passedEnv: ['SystemRoot', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'TEMP', 'TMP'],
+        failed:
+          'Avisos: Windows no pudo mostrar la notificación. Revisa Configuración → Sistema → Notificaciones. Los recordatorios siguen saliendo aquí.',
+      },
+      options,
+    )
+  }
+
+  protected command({ title, body }: Notice) {
+    return {
+      args: ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', ENCODED],
+      input: Buffer.from(JSON.stringify({ title: fit(title), body: fit(body) }), 'utf8').toString('base64'),
+    }
+  }
 }

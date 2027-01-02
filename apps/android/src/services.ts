@@ -1,4 +1,4 @@
-import { createClock, createSupabaseRemote, createSync } from '@kairo/core'
+import { createClock, createSync, SupabaseRemote } from '@kairo/core'
 import { createClient } from '@supabase/supabase-js'
 import * as Crypto from 'expo-crypto'
 import * as Network from 'expo-network'
@@ -47,7 +47,7 @@ export async function startServices({ url, key }: { url: string; key: string }) 
     global: { fetch: net.fetch },
   })
   const auth = createAuth({ client: client.auth, store, url })
-  const sync = createSync(store, createSupabaseRemote(client), clock)
+  const sync = createSync(store, new SupabaseRemote(client), clock)
 
   const setForeground = (active: boolean) =>
     void (active ? client.auth.startAutoRefresh() : client.auth.stopAutoRefresh())

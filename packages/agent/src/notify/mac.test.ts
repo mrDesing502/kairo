@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { Ran, Run } from '../openboard/client.js'
-import { createMacNotifier } from './mac.js'
+import { MacNotifier } from './mac.js'
 
 const OK: Ran = { end: 'fin', code: 0, stdout: '', stderr: '' }
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
@@ -8,7 +8,7 @@ const ENV = { HOME: '/Users/a', TMPDIR: '/tmp', SUPABASE_URL: 'https://x', N8N_T
 
 function setup(reply: () => Promise<Ran> = async () => OK) {
   const run = vi.fn<Run>(reply)
-  return { run, notifier: createMacNotifier({ run, env: ENV }) }
+  return { run, notifier: new MacNotifier({ run, env: ENV }) }
 }
 
 describe('avisos de macOS', () => {

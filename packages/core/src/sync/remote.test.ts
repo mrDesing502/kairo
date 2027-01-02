@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { createRecord } from '../record/record.js'
 import { createClock } from '../record/stamp.js'
-import { createSupabaseRemote, RemoteError, type RpcClient, type RpcResult } from './remote.js'
+import { SupabaseRemote, RemoteError, type RpcClient, type RpcResult } from './remote.js'
 
 const record = createRecord<Record<string, unknown>>(
   'task', 'a', { title: 'x' }, createClock('pc', () => 1000), '2026-12-27T16:00:00.000Z',
@@ -15,10 +15,10 @@ function client(result: Partial<RpcResult>) {
       return { data: null, error: null, status: 200, ...result }
     },
   }
-  return { calls, remote: createSupabaseRemote(rpc) }
+  return { calls, remote: new SupabaseRemote(rpc) }
 }
 
-describe('createSupabaseRemote', () => {
+describe('SupabaseRemote', () => {
   it('envía con push_records', async () => {
     const { calls, remote } = client({ status: 204 })
     await remote.push([record])
@@ -73,7 +73,7 @@ describe('createSupabaseRemote', () => {
   })
 
   it('un fallo de fetch es sin conexión', async () => {
-    const remote = createSupabaseRemote({ rpc: () => Promise.reject(new TypeError('fetch failed')) })
+    const remote = new SupabaseRemote({ rpc: () => Promise.reject(new TypeError('fetch failed')) })
     await expect(remote.push([record])).rejects.toMatchObject({ reason: 'sin_conexion' })
   })
 })

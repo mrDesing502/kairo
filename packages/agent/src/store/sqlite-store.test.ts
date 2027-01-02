@@ -5,14 +5,14 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { afterAll, afterEach, describe, expect, it } from 'vitest'
-import { AccountMismatchError, createSqliteStore, type SqliteStore } from './sqlite-store.js'
+import { AccountMismatchError, SqliteStore } from './sqlite-store.js'
 
 const root = mkdtempSync(join(tmpdir(), 'kairo-store-'))
 const open: SqliteStore[] = []
 let files = 0
 const nextPath = () => join(root, `${(files += 1)}.sqlite`)
 function store(path = nextPath()) {
-  const created = createSqliteStore(path)
+  const created = new SqliteStore(path)
   open.push(created)
   return created
 }
@@ -30,7 +30,7 @@ runClockContract(() => {
 const record = (id: string): AnyRec =>
   createRecord('task', id, { title: id }, createClock('pc', () => 1000), '2026-12-27T16:00:00.000Z')
 
-describe('createSqliteStore', () => {
+describe('SqliteStore', () => {
   it('conserva los datos al cerrar y reabrir', async () => {
     const path = nextPath()
     const first = store(path)
@@ -88,7 +88,7 @@ describe('createSqliteStore', () => {
     const raw = new DatabaseSync(path)
     raw.exec('PRAGMA user_version = 99')
     raw.close()
-    expect(() => createSqliteStore(path)).toThrow(/más nueva/)
+    expect(() => new SqliteStore(path)).toThrow(/más nueva/)
   })
 
   it('al reabrir, un sello adelantado guardado no bloquea el reloj', async () => {

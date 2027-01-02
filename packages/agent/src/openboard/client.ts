@@ -132,6 +132,10 @@ function input<T>(schema: z.ZodType<T>, value: unknown, name: string): T {
 const invalid = () =>
   new OpenboardError('respuesta_invalida', 'OpenBoard respondió con una forma inesperada.')
 
+const cardId = (id: string) => input(s.cardIdSchema, id, 'id')
+const agreedOf = (agreed: s.Agreed) => input(s.agreedSchema, agreed, 'agreed')
+const thenAgreed = (id: string, agreed?: s.Agreed) => (agreed === undefined ? [] : [agreedCall(id, agreedOf(agreed))])
+
 function output<T>(schema: z.ZodType<T>, value: unknown): T {
   const parsed = schema.safeParse(value)
   if (!parsed.success) throw invalid()
@@ -177,16 +181,6 @@ function failure({ end, code, stderr }: Ran): OpenboardError | null {
   )
 }
 
-/** El tablero de OpenBoard: lo que usa el puente y lo que solo ofrece su comando. */
-export interface OpenboardClient extends TaskBoard {
-  /** Soporte de conectores y tablero disponible. No hay forma de preguntar la versión. */
-  check(): Promise<void>
-  update(id: string, patch: s.CardPatch, agreed?: s.Agreed): Promise<s.Card>
-  archive(id: string, agreed?: s.Agreed): Promise<s.Card>
-  restore(id: string, agreed?: s.Agreed): Promise<s.Card>
-  position(): Promise<number>
-}
-
 export type OpenboardOptions = {
   program: string
   store?: string
@@ -195,20 +189,29 @@ export type OpenboardOptions = {
   run?: Run
 }
 
-export function createOpenboardClient({
-  program, store, env = process.env, timeoutMs = TIMEOUT_MS, run = runProcess,
-}: OpenboardOptions): OpenboardClient {
-  // Una ruta relativa dejaría la elección al PATH o a la carpeta actual.
-  if (!isAbsolute(program)) throw new OpenboardError('no_instalado', 'La ruta de OpenBoard debe ser absoluta.')
-  if (store !== undefined && !isAbsolute(store)) {
-    throw new OpenboardError('datos_invalidos', 'La ruta del tablero de OpenBoard debe ser absoluta.')
-  }
-  const childVariables = childEnv(env, store)
+/** El tablero de OpenBoard: lo que usa el puente y lo que solo ofrece su comando. */
+export class OpenboardClient implements TaskBoard {
+  private readonly program: string
+  private readonly timeoutMs: number
+  private readonly run: Run
+  private readonly childVariables: Record<string, string>
 
-  async function exec(args: string[], stdin?: string): Promise<string> {
+  constructor({ program, store, env = process.env, timeoutMs = TIMEOUT_MS, run = runProcess }: OpenboardOptions) {
+    // Una ruta relativa dejaría la elección al PATH o a la carpeta actual.
+    if (!isAbsolute(program)) throw new OpenboardError('no_instalado', 'La ruta de OpenBoard debe ser absoluta.')
+    if (store !== undefined && !isAbsolute(store)) {
+      throw new OpenboardError('datos_invalidos', 'La ruta del tablero de OpenBoard debe ser absoluta.')
+    }
+    this.program = program
+    this.timeoutMs = timeoutMs
+    this.run = run
+    this.childVariables = childEnv(env, store)
+  }
+
+  private async exec(args: string[], stdin?: string): Promise<string> {
     let ran: Ran
     try {
-      ran = await run(program, args, { env: childVariables, input: stdin, timeoutMs })
+      ran = await this.run(this.program, args, { env: this.childVariables, input: stdin, timeoutMs: this.timeoutMs })
     } catch {
       // El error de Node repite los argumentos.
       throw new OpenboardError('no_instalado', 'No se pudo abrir OpenBoard. Instálalo o revisa OPENBOARD_BIN.')
@@ -219,125 +222,124 @@ export function createOpenboardClient({
   }
 
   /** Una sola transacción: o se guarda todo o nada. */
-  async function batch(calls: Call[]): Promise<unknown[]> {
+  private async batch(calls: Call[]): Promise<unknown[]> {
     const lines = calls.map((each) => JSON.stringify(each)).join('\n')
-    const reply = output(s.batchReplySchema, json(await exec(['batch'], `${lines}\n`)))
+    const reply = output(s.batchReplySchema, json(await this.exec(['batch'], `${lines}\n`)))
     if (reply.answers.length !== calls.length) throw invalid()
     return reply.answers
   }
 
   /** La respuesta que interesa es la primera del lote. */
-  async function first<T>(schema: z.ZodType<T>, ...calls: Call[]): Promise<T> {
-    return output(schema, (await batch(calls))[0])
+  private async first<T>(schema: z.ZodType<T>, ...calls: Call[]): Promise<T> {
+    return output(schema, (await this.batch(calls))[0])
   }
 
-  const state = async () => output(s.connectorStateSchema, json(await exec(['connector-state', CONNECTOR])))
-  const cardId = (id: string) => input(s.cardIdSchema, id, 'id')
-  const agreedOf = (agreed: s.Agreed) => input(s.agreedSchema, agreed, 'agreed')
-  const thenAgreed = (id: string, agreed?: s.Agreed) => (agreed === undefined ? [] : [agreedCall(id, agreedOf(agreed))])
+  private async state() {
+    return output(s.connectorStateSchema, json(await this.exec(['connector-state', CONNECTOR])))
+  }
 
-  async function cardAction(tool: string, id: string, agreed?: s.Agreed) {
+  private async cardAction(tool: string, id: string, agreed?: s.Agreed) {
     const card = cardId(id)
-    return first(cardSchema, call(tool, { id: card }), ...thenAgreed(card, agreed))
+    return this.first(cardSchema, call(tool, { id: card }), ...thenAgreed(card, agreed))
   }
 
-  return {
-    async check(): Promise<void> {
-      await state()
-    },
+  /** Soporte de conectores y tablero disponible. No hay forma de preguntar la versión. */
+  async check(): Promise<void> {
+    await this.state()
+  }
 
-    async projects(): Promise<s.Project[]> {
-      return output(z.array(s.projectSchema), json(await exec(['projects'])))
-    },
+  async projects(): Promise<s.Project[]> {
+    return output(z.array(s.projectSchema), json(await this.exec(['projects'])))
+  }
 
-    async createProject(name: string) {
-      const valid = input(s.titleSchema, name, 'name')
-      return first(s.projectSchema, call('create_project', { name: guard(valid) }))
-    },
+  async createProject(name: string) {
+    const valid = input(s.titleSchema, name, 'name')
+    return this.first(s.projectSchema, call('create_project', { name: guard(valid) }))
+  }
 
-    async tasks(projectKey: string, { archived = false }: { archived?: boolean } = {}) {
-      const project = input(s.projectKeySchema, projectKey, 'project')
-      return first(z.array(s.listedTaskSchema), call('list_tasks', { project, include_done: true, archived }))
-    },
+  async tasks(projectKey: string, { archived = false }: { archived?: boolean } = {}) {
+    const project = input(s.projectKeySchema, projectKey, 'project')
+    return this.first(z.array(s.listedTaskSchema), call('list_tasks', { project, include_done: true, archived }))
+  }
 
-    async getTasks(ids: string[]): Promise<s.Card[]> {
-      const calls = ids.map((id) => call('get_task', { id: cardId(id) }))
-      if (calls.length === 0) return []
-      return output(z.array(cardSchema), await batch(calls))
-    },
+  async getTasks(ids: string[]): Promise<s.Card[]> {
+    const calls = ids.map((id) => call('get_task', { id: cardId(id) }))
+    if (calls.length === 0) return []
+    return output(z.array(cardSchema), await this.batch(calls))
+  }
 
-    async createLinked(card: s.NewCard, replaces?: string) {
-      const { outsideId, agreed, ...fields } = input(s.newCardSchema, card, 'card')
-      const dropped =
-        replaces === undefined ? [] : [call('disconnect_task', { id: cardId(replaces), connector: CONNECTOR })]
-      const made = `$${dropped.length + 1}.id`
-      const answers = await batch([
-        ...dropped,
-        call('create_task', textArgs(fields)),
-        call('connect_task', { id: made, connector: CONNECTOR, outside_id: outsideId }),
-        agreedCall(made, agreed),
-      ])
-      return output(cardSchema, answers[dropped.length])
-    },
+  async createLinked(card: s.NewCard, replaces?: string) {
+    const { outsideId, agreed, ...fields } = input(s.newCardSchema, card, 'card')
+    const dropped =
+      replaces === undefined ? [] : [call('disconnect_task', { id: cardId(replaces), connector: CONNECTOR })]
+    const made = `$${dropped.length + 1}.id`
+    const answers = await this.batch([
+      ...dropped,
+      call('create_task', textArgs(fields)),
+      call('connect_task', { id: made, connector: CONNECTOR, outside_id: outsideId }),
+      agreedCall(made, agreed),
+    ])
+    return output(cardSchema, answers[dropped.length])
+  }
 
-    async write(
-      id: string,
-      { restore = false, patch, archive = false }: s.CardChange,
-      agreed: s.Agreed,
-    ): Promise<void> {
-      const card = cardId(id)
-      const fields = patch && textArgs(input(s.patchSchema, patch, 'patch'))
-      await batch([
-        ...(restore ? [call('restore_task', { id: card })] : []),
-        ...(fields ? [call('update_task', { id: card, ...fields })] : []),
-        ...(archive ? [call('archive_task', { id: card })] : []),
-        agreedCall(card, agreedOf(agreed)),
-      ])
-    },
+  async write(id: string, { restore = false, patch, archive = false }: s.CardChange, agreed: s.Agreed): Promise<void> {
+    const card = cardId(id)
+    const fields = patch && textArgs(input(s.patchSchema, patch, 'patch'))
+    await this.batch([
+      ...(restore ? [call('restore_task', { id: card })] : []),
+      ...(fields ? [call('update_task', { id: card, ...fields })] : []),
+      ...(archive ? [call('archive_task', { id: card })] : []),
+      agreedCall(card, agreedOf(agreed)),
+    ])
+  }
 
-    async update(id: string, patch: s.CardPatch, agreed?: s.Agreed) {
-      const card = cardId(id)
-      const fields = textArgs(input(s.patchSchema, patch, 'patch'))
-      return first(cardSchema, call('update_task', { id: card, ...fields }), ...thenAgreed(card, agreed))
-    },
+  async update(id: string, patch: s.CardPatch, agreed?: s.Agreed) {
+    const card = cardId(id)
+    const fields = textArgs(input(s.patchSchema, patch, 'patch'))
+    return this.first(cardSchema, call('update_task', { id: card, ...fields }), ...thenAgreed(card, agreed))
+  }
 
-    archive: (id: string, agreed?: s.Agreed) => cardAction('archive_task', id, agreed),
-    restore: (id: string, agreed?: s.Agreed) => cardAction('restore_task', id, agreed),
+  archive(id: string, agreed?: s.Agreed) {
+    return this.cardAction('archive_task', id, agreed)
+  }
 
-    async link(id: string, outsideId: string, agreed: s.Agreed): Promise<s.Connection> {
-      const card = cardId(id)
-      const outside = input(s.outsideIdSchema, outsideId, 'outsideId')
-      const answers = await batch([
-        call('connect_task', { id: card, connector: CONNECTOR, outside_id: outside }),
-        agreedCall(card, agreedOf(agreed)),
-      ])
-      return output(s.connectionSchema, answers[1])
-    },
+  restore(id: string, agreed?: s.Agreed) {
+    return this.cardAction('restore_task', id, agreed)
+  }
 
-    async setAgreed(id: string, agreed: s.Agreed) {
-      return first(s.connectionSchema, agreedCall(cardId(id), agreedOf(agreed)))
-    },
+  async link(id: string, outsideId: string, agreed: s.Agreed): Promise<s.Connection> {
+    const card = cardId(id)
+    const outside = input(s.outsideIdSchema, outsideId, 'outsideId')
+    const answers = await this.batch([
+      call('connect_task', { id: card, connector: CONNECTOR, outside_id: outside }),
+      agreedCall(card, agreedOf(agreed)),
+    ])
+    return output(s.connectionSchema, answers[1])
+  }
 
-    async connections() {
-      return first(z.array(s.connectionSchema), call('list_connections', { connector: CONNECTOR }))
-    },
+  async setAgreed(id: string, agreed: s.Agreed) {
+    return this.first(s.connectionSchema, agreedCall(cardId(id), agreedOf(agreed)))
+  }
 
-    async changes(since?: number): Promise<s.Change[]> {
-      const from = since === undefined ? [] : ['--since', String(input(s.positionSchema, since, 'since'))]
-      return changeLines(await exec(['changes', '--connector', CONNECTOR, ...from]))
-    },
+  async connections() {
+    return this.first(z.array(s.connectionSchema), call('list_connections', { connector: CONNECTOR }))
+  }
 
-    async history(): Promise<s.Change[]> {
-      return changeLines(await exec(['changes', '--since', '0']))
-    },
+  async changes(since?: number): Promise<s.Change[]> {
+    const from = since === undefined ? [] : ['--since', String(input(s.positionSchema, since, 'since'))]
+    return changeLines(await this.exec(['changes', '--connector', CONNECTOR, ...from]))
+  }
 
-    async position(): Promise<number> {
-      return (await state()).position
-    },
+  async history(): Promise<s.Change[]> {
+    return changeLines(await this.exec(['changes', '--since', '0']))
+  }
 
-    async savePosition(seq: number): Promise<void> {
-      const position = input(s.positionSchema, seq, 'seq')
-      await first(s.connectorStateSchema, call('connector_state', { connector: CONNECTOR, position }))
-    },
+  async position(): Promise<number> {
+    return (await this.state()).position
+  }
+
+  async savePosition(seq: number): Promise<void> {
+    const position = input(s.positionSchema, seq, 'seq')
+    await this.first(s.connectorStateSchema, call('connector_state', { connector: CONNECTOR, position }))
   }
 }

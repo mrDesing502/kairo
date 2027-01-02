@@ -1,9 +1,9 @@
 import { AccountMismatchError } from '@kairo/agent'
 import {
   createOrderSender,
-  createSupabaseRemote,
   createSync,
   sendOutbox,
+  SupabaseRemote,
   type Clock,
   type Device,
   type Outbox,
@@ -42,7 +42,7 @@ function explain(status: number | undefined): string {
 
 export function createCloud({ client, url, store, clock, outbox }: Options): Cloud & { signOut(): Promise<void> } {
   const flush = outbox && (() => sendOutbox(outbox, createOrderSender(client)))
-  const sync = createSync(store, createSupabaseRemote(client), clock, flush)
+  const sync = createSync(store, new SupabaseRemote(client), clock, flush)
   let signedIn = false
   const signOut = async () => {
     signedIn = false

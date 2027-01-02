@@ -14,7 +14,7 @@ import { createApp } from '../../apps/cli/dist/app.js'
 import { createCloud } from '../../apps/cli/dist/cloud.js'
 import { queueClient } from '../../apps/cli/dist/queue-client.js'
 import { createWorkControl } from '../../apps/cli/dist/work.js'
-import { createProjectWork, createSessionKey, createSqliteStore, createWorker } from '../../packages/agent/dist/index.js'
+import { createProjectWork, createSessionKey, SqliteStore, createWorker } from '../../packages/agent/dist/index.js'
 import { createClock, createSupabaseQueue } from '../../packages/core/dist/index.js'
 
 const email = `e2e-flujo-${randomUUID()}@example.com`
@@ -74,7 +74,7 @@ async function claude({ tools, model }) {
 
 /** Abre Kairo como lo arma la CLI (`index.ts`) y entra. */
 async function open() {
-  const store = createSqliteStore(join(data, 'kairo.sqlite'))
+  const store = new SqliteStore(join(data, 'kairo.sqlite'))
   const clock = createClock('pc', Date.now, (await store.lastStamp()) ?? undefined)
   const client = createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } })
   const cloud = createCloud({ client, url, store, clock, outbox: store.outbox })
