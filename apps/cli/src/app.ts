@@ -2,7 +2,7 @@ import {
   hasTestScript,
   isApprovedProject,
   readOutput,
-  type GoogleDeps,
+  type GoogleDeps, type MorningDeps,
   type History,
   type LocalState,
   type Notifier,
@@ -51,6 +51,7 @@ import { createRoutineCommands, type RoutineQuestion, type RoutineReply } from '
 import { renderOutput } from './show.js'
 import { createTimer } from './timer.js'
 import type { BoardControl } from './board.js'
+import { createWeatherCommands } from './weather.js'
 import type { WorkControl } from './work.js'
 
 export type Cloud = {
@@ -74,6 +75,8 @@ export type AppDeps = {
   announce?: (text: string) => void
   /** Correos y calendario por n8n. */
   google?: Pick<GoogleDeps, 'n8n' | 'run'> | null
+  /** Clima y noticias; `null` o sin valor: no se sale a la red. */
+  morning?: MorningDeps | null
   outbox: Outbox
   sha256: (text: string) => string
   device: Device
@@ -142,6 +145,7 @@ Comandos: /entrar /sync /estado /lista /archivar <texto> /ayuda /salir
 Horario: /horario [25/5|50/10] · /enfoque [aceptar]
 Rutina: /iniciar-dia · /prioridades · /plan [reajustar] · /plan proponer · /cierre
   /sugerencias [leer <archivo> [@proyecto] | aceptar <n> | descartar <n>]
+  /clima [ciudad <nombre> | elegir <n> | quitar]: el clima de tu ciudad
 Órdenes para que trabajen tus computadoras:
   /pedir [correo:|documento:|evento:] [@proyecto] <texto>
     Claude trabaja en @proyecto: una carpeta aprobada con git
@@ -177,7 +181,7 @@ const asRecord = (task: Task) => task as unknown as AnyRec
 const printable = (text: string) => text.replace(/[^\P{Cc}\n]/gu, ' ')
 
 export function createApp(deps: AppDeps) {
-  const { store, local, clock, cloud, queue, google = null, outbox, sha256, device, now, newId, baseDir = '', simulation } = deps
+  const { store, local, clock, cloud, queue, google = null, morning = null, outbox, sha256, device, now, newId, baseDir = '', simulation } = deps
   const { history, dataFolder, work, sessionKey, board, notifier, planner = null, announce } = deps
   let question: Question | null = null
   let signedIn = false
@@ -269,6 +273,7 @@ export function createApp(deps: AppDeps) {
     syncLater,
     notifier,
     google,
+    morning,
     cloud: cloud && {
       sync: async () => (signedIn ? cloud.syncNow() : 'sin_sesion'),
       claim: async (day) => {
@@ -277,6 +282,8 @@ export function createApp(deps: AppDeps) {
       },
     },
   })
+
+  const weather = createWeatherCommands({ local, fetch: morning?.fetch ?? null })
 
   const access = createAccessCommands({ store, local, history, dataFolder, clock, now, baseDir, syncLater })
 
@@ -587,6 +594,8 @@ export function createApp(deps: AppDeps) {
       case '/sugerencias':
         // Sin partir por espacios: la ruta puede llevarlos.
         return { text: await routine.suggestions(line.slice(name.length).trim()) }
+      case '/clima':
+        return { text: await weather.run(line.slice(name.length).trim()) }
       case '/carpetas':
         return accessReply(await access.folders(line.slice(name.length).trim()))
       case '/vault':

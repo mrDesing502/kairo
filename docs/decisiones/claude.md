@@ -49,6 +49,7 @@ Claude no intentó leer el `.env`. Una segunda ejecución forzó una lectura fue
 - Errores: `limite`, `sin_sesion`, `cancelado` y `error`, según las señales del SDK. El detalle es texto fijo: nunca repite el pedido ni los correos.
 - El trabajo en proyectos usa `sonnet`. Usa `opus` una sola vez si este equipo anotó el permiso para esa orden (frase «con Opus», o aceptarlo tras un error de Claude); se gasta antes de llamar, y una orden de la nube no puede pedirlo.
 - La propuesta del plan (`/plan proponer`) usa `sonnet`, sin herramientas y con límite de 60 s. Manda hasta 30 tareas abiertas (título, proyecto, fecha, hora, prioridad, duración, minutos medidos y si se puede dividir), hasta 10 hechas con tiempo medido (título, estimado y real) y la fecha de hoy; nunca las notas.
+- Las noticias del saludo usan `haiku`, sin herramientas y con límite de 30 s. Manda solo los titulares de las últimas 48 h (hasta 10 por fuente), numerados y con su tema, como datos JSON con `<` y `@` escapados; no manda direcciones, descripciones, la ciudad ni nada de la persona. Devuelve número y texto: la fuente la pone Kairo.
 
 ## Pendiente de decidir
 

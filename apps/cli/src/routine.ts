@@ -1,4 +1,4 @@
-import { DAY_STARTED, startDay, type GoogleDeps, type LocalState, type Notifier, type StartDayCloud } from '@kairo/agent'
+import { DAY_STARTED, startDay, type GoogleDeps, type LocalState, type MorningDeps, type Notifier, type StartDayCloud } from '@kairo/agent'
 import {
   acceptSuggestion,
   addDays,
@@ -49,6 +49,8 @@ type Deps = {
   cloud: StartDayCloud | null
   /** `null` sin n8n. */
   google: Pick<GoogleDeps, 'n8n' | 'run'> | null
+  /** `null` con la hora simulada: sin clima ni noticias. */
+  morning: MorningDeps | null
   /** Desde dónde se leen las rutas relativas. */
   baseDir: string
   syncLater: () => void
@@ -122,7 +124,7 @@ function readPlan(path: string): { markdown: string; folder: string } | null {
   }
 }
 
-export function createRoutineCommands({ store, local, clock, device, now, sha256, cloud, google, baseDir, syncLater, notifier }: Deps) {
+export function createRoutineCommands({ store, local, clock, device, now, sha256, cloud, google, morning, baseDir, syncLater, notifier }: Deps) {
   /** Los ids de la última lista de sugerencias mostrada: a ellos se refieren los números. */
   let shown: string[] = []
   /** Las tareas del último grupo de recordatorios: a ellas se refiere «en 10 minutos». */
@@ -194,7 +196,7 @@ export function createRoutineCommands({ store, local, clock, device, now, sha256
 
   return {
     async start(): Promise<RoutineReply> {
-      const briefing = await startDay({ store, local, cloud, device, now, google: google && { ...google, clock, sha256 } })
+      const briefing = await startDay({ store, local, cloud, device, now, morning, google: google && { ...google, clock, sha256 } })
       if (briefing.wrote) syncLater()
       const proposal = propose(briefing.proposals)
       return { text: [...briefingText(briefing), proposal.text].filter(Boolean).join('\n'), ask: proposal.ask }
