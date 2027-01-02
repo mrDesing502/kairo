@@ -3,9 +3,10 @@ import {
   type AnyRec, type Task, type TaskFields,
 } from '@kairo/core'
 import { describe, expect, it } from 'vitest'
-import { createOpenboardBridge, type BridgeApi } from './bridge.js'
+import { createOpenboardBridge } from './bridge.js'
 import { OpenboardError } from './client.js'
 import type { Card, CardChange, Change, Connection } from './schemas.js'
+import type { TaskBoard } from './task-board.js'
 
 const NOW = Date.parse('2027-01-01T12:00:00.000Z')
 
@@ -68,7 +69,7 @@ function fakeBoard(time: () => number) {
     }
   }
 
-  const api: BridgeApi = {
+  const api: TaskBoard = {
     changes: async () => log.filter((each) => each.seq > position && each.actor !== 'kairo'),
     history: async () => [...log],
     connections: async () => structuredClone(links),

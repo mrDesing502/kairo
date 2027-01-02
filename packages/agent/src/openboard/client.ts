@@ -4,6 +4,7 @@ import { existsSync } from 'node:fs'
 import { dirname, isAbsolute, posix } from 'node:path'
 import { z } from 'zod'
 import * as s from './schemas.js'
+import type { TaskBoard } from './task-board.js'
 
 const CONNECTOR = 'kairo'
 const TIMEOUT_MS = 15_000
@@ -176,6 +177,16 @@ function failure({ end, code, stderr }: Ran): OpenboardError | null {
   )
 }
 
+/** El tablero de OpenBoard: lo que usa el puente y lo que solo ofrece su comando. */
+export interface OpenboardClient extends TaskBoard {
+  /** Soporte de conectores y tablero disponible. No hay forma de preguntar la versión. */
+  check(): Promise<void>
+  update(id: string, patch: s.CardPatch, agreed?: s.Agreed): Promise<s.Card>
+  archive(id: string, agreed?: s.Agreed): Promise<s.Card>
+  restore(id: string, agreed?: s.Agreed): Promise<s.Card>
+  position(): Promise<number>
+}
+
 export type OpenboardOptions = {
   program: string
   store?: string
@@ -186,7 +197,7 @@ export type OpenboardOptions = {
 
 export function createOpenboardClient({
   program, store, env = process.env, timeoutMs = TIMEOUT_MS, run = runProcess,
-}: OpenboardOptions) {
+}: OpenboardOptions): OpenboardClient {
   // Una ruta relativa dejaría la elección al PATH o a la carpeta actual.
   if (!isAbsolute(program)) throw new OpenboardError('no_instalado', 'La ruta de OpenBoard debe ser absoluta.')
   if (store !== undefined && !isAbsolute(store)) {
@@ -231,7 +242,6 @@ export function createOpenboardClient({
   }
 
   return {
-    /** Soporte de conectores y tablero disponible. No hay forma de preguntar la versión. */
     async check(): Promise<void> {
       await state()
     },
@@ -245,20 +255,17 @@ export function createOpenboardClient({
       return first(s.projectSchema, call('create_project', { name: guard(valid) }))
     },
 
-    /** Con las hechas; `archived` pide solo las archivadas. */
     async tasks(projectKey: string, { archived = false }: { archived?: boolean } = {}) {
       const project = input(s.projectKeySchema, projectKey, 'project')
       return first(z.array(s.listedTaskSchema), call('list_tasks', { project, include_done: true, archived }))
     },
 
-    /** En el orden pedido. Si falta una, falla el lote entero. */
     async getTasks(ids: string[]): Promise<s.Card[]> {
       const calls = ids.map((id) => call('get_task', { id: cardId(id) }))
       if (calls.length === 0) return []
       return output(z.array(cardSchema), await batch(calls))
     },
 
-    /** `replaces`: la tarjeta cuyo enlace quedó colgando; se suelta en el mismo lote. */
     async createLinked(card: s.NewCard, replaces?: string) {
       const { outsideId, agreed, ...fields } = input(s.newCardSchema, card, 'card')
       const dropped =
@@ -273,7 +280,6 @@ export function createOpenboardClient({
       return output(cardSchema, answers[dropped.length])
     },
 
-    /** Varios cambios a una tarjeta y lo acordado, todo en un lote. */
     async write(
       id: string,
       { restore = false, patch, archive = false }: s.CardChange,
@@ -298,10 +304,6 @@ export function createOpenboardClient({
     archive: (id: string, agreed?: s.Agreed) => cardAction('archive_task', id, agreed),
     restore: (id: string, agreed?: s.Agreed) => cardAction('restore_task', id, agreed),
 
-    /**
-     * Liga una tarjeta existente. Ojo: si ya estaba ligada a otro identificador de Kairo, OpenBoard
-     * mueve el enlace sin avisar; mira antes `connections()`.
-     */
     async link(id: string, outsideId: string, agreed: s.Agreed): Promise<s.Connection> {
       const card = cardId(id)
       const outside = input(s.outsideIdSchema, outsideId, 'outsideId')
@@ -320,13 +322,11 @@ export function createOpenboardClient({
       return first(z.array(s.connectionSchema), call('list_connections', { connector: CONNECTOR }))
     },
 
-    /** Sin `since` parte de la posición guardada. Lo escrito por Kairo no aparece. */
     async changes(since?: number): Promise<s.Change[]> {
       const from = since === undefined ? [] : ['--since', String(input(s.positionSchema, since, 'since'))]
       return changeLines(await exec(['changes', '--connector', CONNECTOR, ...from]))
     },
 
-    /** El historial completo, también lo escrito por Kairo. */
     async history(): Promise<s.Change[]> {
       return changeLines(await exec(['changes', '--since', '0']))
     },
@@ -341,5 +341,3 @@ export function createOpenboardClient({
     },
   }
 }
-
-export type OpenboardClient = ReturnType<typeof createOpenboardClient>

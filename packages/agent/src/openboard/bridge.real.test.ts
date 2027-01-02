@@ -8,10 +8,11 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
-import { createOpenboardBridge, type BridgeApi } from './bridge.js'
+import { createOpenboardBridge } from './bridge.js'
 import { createOpenboardClient, OpenboardError } from './client.js'
 import { fromCard, fromTask } from './map.js'
 import type { Card } from './schemas.js'
+import type { TaskBoard } from './task-board.js'
 
 const program = process.env.OPENBOARD_TEST_BIN ?? ''
 const WRITES = ['createProject', 'createLinked', 'write', 'link', 'setAgreed', 'savePosition'] as const
@@ -51,8 +52,8 @@ async function world() {
     return result
   }
 
-  const api = new Proxy({} as BridgeApi, {
-    get: (_target, name: keyof BridgeApi) => {
+  const api = new Proxy({} as TaskBoard, {
+    get: (_target, name: keyof TaskBoard) => {
       const method = real[name] as (...args: unknown[]) => Promise<unknown>
       if (!(WRITES as readonly string[]).includes(name)) return method
       return (...args: unknown[]) => guarded(new OpenboardError('sin_respuesta', 'corte'), () => method(...args))

@@ -4,6 +4,8 @@
 
 Fecha: 2026-12-31 · Plan activo. Reúne lo que se puede construir y probar completo en Windows, sin la Mac ni Supabase en la nube. Lo demás de [PLAN-openboard.md](PLAN-openboard.md) y [PLAN-backend.md](PLAN-backend.md) queda en pausa.
 
+Plan general, con todos los pendientes: [Kairo con OpenBoard](https://claude.ai/artifact/RFEVfMjm1gUHKdGgPH8CDR). Al terminar una tarea se marca aquí y allí.
+
 ## Fase 1: Mejoras del backend
 
 ### Tarea 1: Notificaciones de Windows — `feature/avisos-windows`
@@ -132,6 +134,24 @@ Límites: solo en la CLI de la computadora; el teléfono y `--ahora` lo dicen si
 El repositorio es privado y los minutos gratuitos son limitados: uno de Windows cuenta como dos. Por eso Windows no se repite al fusionar. Lint y tipos se revisan solo en Linux.
 
 Límites: las pruebas con OpenBoard real se omiten en GitHub, así que esto no sustituye probar el puente a mano. En Windows, una prueba de `claude/work.test.ts` falla si la carpeta temporal es muy profunda (falló con 89 caracteres y pasó con 43), por el largo de las rutas.
+
+## Fase 5: Refactor a orientado a objetos — `refactor/orientado-a-objetos`
+
+Reorganiza el código sin cambiar lo que hace, una pieza por commit. Después de cada una pasan lint, tipos, compilación y las mismas pruebas.
+
+### Tarea 15: Contratos
+
+- [x] Punto de partida en verde: 2292 pruebas pasan y 21 se omiten.
+- [x] `TaskBoard` (el tablero que necesita el puente), `OpenboardClient`, `BoardBridge`, `N8nClient`, `Notifier`, `History` y `LocalState` son interfaces escritas; algunas antes solo se deducían de la función que las crea. `Store`, `Remote`, `OrderQueue`, `Outbox` y `SecretStore` ya lo eran.
+
+Límite: las 21 pruebas omitidas incluyen las del OpenBoard real, que no se corrieron.
+
+### Tareas siguientes
+
+- [ ] Tarea 16: adaptadores como clases (`SqliteStore`, `SupabaseRemote`, `OpenboardClient`, `MacNotifier`).
+- [ ] Tarea 17: servicios como clases (`TaskService`, `SyncService`, `ReminderService`, `PlannerService`).
+- [ ] Tarea 18: dividir `app.ts`, una clase por comando con la interfaz `Command`.
+- [ ] Tarea 19: crear y conectar todo en un solo lugar al arrancar.
 
 ## En pausa
 

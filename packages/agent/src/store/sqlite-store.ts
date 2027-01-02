@@ -38,7 +38,7 @@ export class AccountMismatchError extends Error {
 }
 
 /** Apuntes de este equipo que no se sincronizan. */
-export type LocalState = {
+export interface LocalState {
   get(key: string): Promise<string | null>
   set(key: string, value: string): Promise<void>
 }

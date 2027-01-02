@@ -3,22 +3,17 @@ import {
   canonical, createClock, createTask, editTask, nextOccurrence, taskSchema,
   type AnyRec, type Clock, type Device, type Store, type Task,
 } from '@kairo/core'
-import { OpenboardError, type OpenboardClient } from './client.js'
+import { OpenboardError } from './client.js'
 import { confirmedDeletion, editedAt, internalCard, projectDeletedAt } from './history.js'
 import {
   applyToTask, CARD_PRIORITY, cardChange, cleanTitle, fromCard, fromTask, hasConflict, INBOX, merge, projectName, readAgreed,
   type Agreement, type Field, type Shared,
 } from './map.js'
 import type { Card, Change, ListedTask, Project } from './schemas.js'
-
-export type BridgeApi = Pick<
-  OpenboardClient,
-  | 'changes' | 'history' | 'connections' | 'projects' | 'tasks' | 'getTasks' | 'createProject'
-  | 'createLinked' | 'write' | 'link' | 'setAgreed' | 'savePosition'
->
+import type { TaskBoard } from './task-board.js'
 
 export type BridgeOptions = {
-  api: BridgeApi
+  api: TaskBoard
   store: Pick<Store, 'list' | 'saveLocal'>
   clock: Clock
   device: Device
@@ -28,6 +23,11 @@ export type BridgeOptions = {
 
 /** `changed`: cambió algo en Kairo. `failed`: elementos que quedan para otra pasada. */
 export type PassResult = { changed: boolean; failed: number }
+
+export interface BoardBridge {
+  /** Una pasada completa entre Kairo y el tablero. */
+  pass(): Promise<PassResult>
+}
 
 /** Fallos de un solo elemento: no impiden copiar los demás. */
 const ELEMENT_ERRORS = new Set(['rechazado', 'ya_enlazada', 'datos_invalidos'])
@@ -42,7 +42,7 @@ const marksOf = (records: AnyRec[]) => new Map(records.map((record) => [record.i
 const projectKey = (cardId: string) => cardId.slice(0, cardId.lastIndexOf('-'))
 const isOpen = (status: Shared['status']) => status === 'pendiente' || status === 'en_curso'
 
-export function createOpenboardBridge({ api, store, clock, device, now, newId }: BridgeOptions) {
+export function createOpenboardBridge({ api, store, clock, device, now, newId }: BridgeOptions): BoardBridge {
   /** Las tareas tal como quedaron en la última pasada completa. */
   let seen: string | null = null
 
@@ -259,7 +259,7 @@ export function createOpenboardBridge({ api, store, clock, device, now, newId }:
   }
 
   return {
-    async pass(): Promise<PassResult> {
+    async pass() {
       const news = await api.changes()
       const records = await store.list('task')
       if (news.length === 0 && seen === fingerprint(marksOf(records))) return { changed: false, failed: 0 }

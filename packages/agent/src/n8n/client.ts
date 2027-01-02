@@ -39,9 +39,20 @@ const SEND_WINDOW_MS = 8_000
 
 const UNCERTAIN = 'No se sabe si el envío salió. Revísalo en Google antes de repetirlo.'
 
+/** Lo que Kairo pide a Google a través de n8n: un método por flujo. */
+export interface N8nClient {
+  newEmails(input: z.input<typeof s.newEmailsInput>): Promise<s.Email[]>
+  readCalendar(input: z.input<typeof s.calendarInput>): Promise<s.GoogleEvent[]>
+  createDraft(input: z.input<typeof s.mailInput>): Promise<z.output<typeof s.draftSchema>>
+  createEvent(input: z.input<typeof s.eventInput>): Promise<z.output<typeof s.createdEventSchema>>
+  createDocument(input: z.input<typeof s.documentInput>): Promise<z.output<typeof s.documentSchema>>
+  sendEmail(input: z.input<typeof s.sendInput>): Promise<z.output<typeof s.sentSchema>>
+  inviteEvent(input: z.input<typeof s.inviteInput>): Promise<z.output<typeof s.createdEventSchema>>
+}
+
 export type N8nOptions = { baseUrl: string; token: string; fetch?: typeof globalThis.fetch }
 
-export function createN8nClient({ baseUrl, token, fetch = globalThis.fetch }: N8nOptions) {
+export function createN8nClient({ baseUrl, token, fetch = globalThis.fetch }: N8nOptions): N8nClient {
   // Un token con saltos de línea haría que `fetch` lo repitiera en su error.
   if (!/^[\x21-\x7e]+$/.test(token)) throw new N8nError('token_rechazado', 'El token de n8n no tiene un formato válido.')
 
@@ -122,5 +133,3 @@ export function createN8nClient({ baseUrl, token, fetch = globalThis.fetch }: N8
       call('evento-invitar', s.inviteInput, input, s.createdEventSchema, true),
   }
 }
-
-export type N8nClient = ReturnType<typeof createN8nClient>
