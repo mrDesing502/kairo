@@ -114,7 +114,13 @@ Límites: solo en la CLI. Con `--ahora` no sale a la red y en el teléfono no ll
 
 Límites: 20 rutinas, 10 pasos y 500 caracteres por definición. Quedan solo en este equipo, sin sincronizar; la rutina a medias no sobrevive al cerrar Kairo. Ejecutarlas y gestionarlas solo va en la CLI: el teléfono responde que eso es de la computadora. Probado con pruebas automáticas y una vez en la PC con la CLI y `--ahora`, sin nube, red ni Claude: crear, ejecutar con una pregunta intermedia, listar y borrar. No se probó en el teléfono.
 
-- [ ] Conexión con Boost IA por su servidor local.
+### Tarea 13: Memoria con Boost IA — `feature/conexion-boost-ia`
+
+- [x] Consultar y guardar en la memoria de Obsidian por el servidor local de Boost IA Atlas (`http://localhost:5190`).
+
+«qué sé de <tema>», «qué sé sobre <tema>» y «busca en mis notas <tema>» leen las notas publicadas, eligen hasta 8 con una búsqueda propia (título, encabezados, etiquetas y contenido) y Claude Sonnet, sin herramientas, responde solo con ellas. Se muestran las notas usadas y la fecha de los datos; si Claude falla, solo la lista. «guarda en mi memoria: <texto>» (o con coma) enseña el texto y el destino y solo guarda con «sí»; si el destino cambió, no guarda. Con la app cerrada lo avisa.
+
+Límites: solo en la CLI de la computadora; el teléfono y `--ahora` lo dicen sin usar la red, y no son pasos de rutina. Hasta 5.000 caracteres por captura. Lo que parece una contraseña, clave o token no se guarda, pero el filtro solo reconoce las formas habituales: hay que leer el texto antes del «sí». Si el envío falla a medias, no se reintenta: hay que revisar la Bandeja. La búsqueda es por palabras, no por significado, y a la respuesta de Claude se le quitan las direcciones web. Las notas elegidas se envían a Claude; no se sincronizan ni se guardan en Kairo. Probado con pruebas automáticas (Boost IA y Claude simulados) y en la PC con la app abierta y Claude real: una consulta, un guardado rechazado con «no», uno parado por llevar un token y uno aceptado. En Windows, Boost IA escuchaba solo en `::1`: por eso se usa `localhost`. No se probó en la Mac.
 
 ## En pausa
 

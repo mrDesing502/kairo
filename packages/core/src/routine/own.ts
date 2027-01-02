@@ -2,6 +2,7 @@
 import { parseCommand } from '../tasks/command.js'
 import { readDuration } from '../tasks/duration.js'
 import { readCodeOrder, readFlowPhrase } from '../tasks/flow-phrases.js'
+import { readMemoryPhrase } from '../tasks/memory-phrases.js'
 import { fold } from '../tasks/text.js'
 import { bare, slice, stripWake } from '../tasks/wake.js'
 
@@ -57,7 +58,7 @@ export function readRoutineRequest(line: string): RoutineRequest | null {
 /** Lo que nunca es un paso, ni suelto ni unido a otro. */
 function forbidden(step: string, now: Date): boolean {
   if (step.startsWith('/')) return !COMMANDS.includes(step.replace(/\s+/g, ' ').toLowerCase())
-  if (readCodeOrder(step) || readFlowPhrase(step) || readRoutineRequest(step)) return true
+  if (readCodeOrder(step) || readFlowPhrase(step) || readRoutineRequest(step) || readMemoryPhrase(step)) return true
   const command = parseCommand(step, now)
   return (command.kind === 'planificar' || command.kind === 'dividir') && command.opus
 }
@@ -115,6 +116,6 @@ export function isValidRoutineName(name: string, now: Date): boolean {
   const key = routineKey(name)
   if (name.length < MIN_NAME || name.length > MAX_NAME || name.startsWith('/') || !/\p{L}/u.test(key)) return false
   if (/^(?:s|si|n|no|no se)$/.test(key) || readDuration(key) !== null) return false
-  if (readCodeOrder(name) || readFlowPhrase(name) || readRoutineRequest(name)) return false
+  if (readCodeOrder(name) || readFlowPhrase(name) || readRoutineRequest(name) || readMemoryPhrase(name)) return false
   return parseCommand(name, now).kind === 'desconocido'
 }

@@ -79,3 +79,12 @@ describe('rutinas', () => {
 
   it('con «anota» delante sigue siendo tarea', () => expect(read('anota buenas noches a mamá')?.ok).toBe(true))
 })
+
+describe('memoria', () => {
+  it.each(['qué sé de los pagos', 'busca en mis notas Supabase', 'guarda en mi memoria: usar pnpm'])(
+    '«%s» solo va en la computadora',
+    (text) => {
+      expect(read(text)).toMatchObject({ ok: false, message: expect.stringContaining('computadora') })
+    },
+  )
+})
