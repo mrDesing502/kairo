@@ -27,7 +27,25 @@ Expo Go necesita la computadora para cargar la app. La prueba en modo avión se 
 
 ## Generar el APK
 
-Se compila en la nube de Expo (EAS), sin SDK de Android en esta computadora. Necesita una cuenta de Expo.
+Lo compila y firma GitHub Actions ([apk.yml](../../.github/workflows/apk.yml)), sin SDK de Android en esta computadora. Solo corre a pedido, porque gasta minutos:
+
+```sh
+git tag apk-1.0.0
+git push origin apk-1.0.0
+```
+
+El APK queda en **Releases**; para descargarlo hay que entrar en GitHub con acceso al repositorio. Usa una etiqueta nueva cada vez.
+
+Se configura una vez, en Settings → Secrets and variables → Actions:
+
+- Variables: `EXPO_PUBLIC_SUPABASE_URL` y `EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY`.
+- Secretos: `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` y `ANDROID_KEY_PASSWORD`.
+
+La llave es la misma que creó EAS. Se descarga desde `apps/android` con `npx eas-cli@latest credentials --platform android` (opción de `credentials.json`). Guarda una copia fuera del repositorio: sin ella no se puede actualizar la app instalada. El flujo se detiene si la firma no es la esperada.
+
+### Respaldo: EAS
+
+Compila en la nube de Expo y necesita una cuenta. Su APK lleva la versión 1: para instalarlo encima de uno de GitHub, pon antes en `app.json` un `android.versionCode` mayor.
 
 Desde `apps/android`:
 

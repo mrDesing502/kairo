@@ -14,3 +14,9 @@ graphify-out/
 .expo/
 expo-env.d.ts
 .claude/settings.local.json
+credentials.json
+*.jks
+*.keystore
+# Copia de la llave que firma el APK: nunca se sube.
+/respaldo-llave-android/
+/apps/android/credentials/
