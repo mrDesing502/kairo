@@ -68,3 +68,14 @@ describe('flujo de trabajo', () => {
     expect(read(text)?.ok).toBe(true)
   })
 })
+
+describe('rutinas', () => {
+  it.each([
+    'buenos días', 'buenas noches', 'mis prioridades', 'mis sugerencias', 'qué clima hace',
+    'cuando diga modo estudio: empiezo leer, qué sigue', 'mis rutinas', 'borra la rutina modo estudio', 'deja la rutina',
+  ])('«%s» solo va en la computadora', (text) => {
+    expect(read(text)).toMatchObject({ ok: false, message: expect.stringContaining('computadora') })
+  })
+
+  it('con «anota» delante sigue siendo tarea', () => expect(read('anota buenas noches a mamá')?.ok).toBe(true))
+})

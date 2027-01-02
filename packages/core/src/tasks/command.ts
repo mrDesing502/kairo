@@ -2,13 +2,17 @@ import { DESCRIBES, extractDue, startsWithDate } from './dates.js'
 import type { TaskFields } from './task.js'
 import { findDuration, readDuration } from './duration.js'
 import { fold, NUMBER, toNumber, UNSURE } from './text.js'
-import { skip, slice, stripWake, type Phrase } from './wake.js'
+import { bare, skip, slice, stripWake, type Phrase } from './wake.js'
 
 export type FocusAction = 'pausar' | 'terminar' | 'reanudar' | 'dia_libre'
 
 export type PlanAction = 'repartir' | 'reajustar' | 'proponer'
 
+/** Las rutinas fijas: cada una hace lo mismo que su comando. */
+export type RoutineAction = 'saludo' | 'cierre' | 'prioridades' | 'sugerencias' | 'clima'
+
 export type Command =
+  | { kind: 'rutina'; action: RoutineAction }
   | { kind: 'crear'; draft: Partial<TaskFields> & { title: string } }
   | { kind: 'siguiente' }
   | { kind: 'listar'; scope: 'hoy' | 'todas' }
@@ -61,13 +65,6 @@ function cutEarly(phrase: Phrase): { rest: Phrase; minutes: number } | null {
   const norm = phrase.norm.replace(/[\s.,;:!]+$/, '')
   const span = spanAtEnd(norm, '(?:y )?(?:avisame|recuerdame)|con aviso(?: de)?', ' antes')
   return span && { rest: slice(phrase, 0, span.start), minutes: span.minutes }
-}
-
-/** La frase sin signos de apertura, puntuación final ni «por favor». */
-function bare(phrase: Phrase): Phrase {
-  const start = /^(?:[\s¿¡]|por favor[\s,]+)*/.exec(phrase.norm)?.[0].length ?? 0
-  const body = slice(phrase, start)
-  return slice(body, 0, body.norm.replace(/(?:[\s.,;:!?]|(?<=[\s,])por favor)+$/, '').length)
 }
 
 const SNOOZE = /^(?:pospon(?:er|lo|la)?|aplaza(?:r|lo|la)?)(?![a-z])/
@@ -309,6 +306,13 @@ function parsePlanner(order: Phrase): Command | null {
     : { kind: 'dividir', query: target.text, opus }
 }
 
+const ROUTINES: [RoutineAction, RegExp][] = [
+  ['saludo', /^(?:buenos dias|(?:inicia|empieza) mi dia)$/],
+  ['cierre', /^(?:buenas noches|cierra mi dia)$/],
+  ['prioridades', /^mis prioridades$/],
+  ['sugerencias', /^mis sugerencias$/],
+]
+
 /** Órdenes que solo valen si son la frase completa. */
 function parseOrder(phrase: Phrase): Command | null {
   const order = bare(phrase)
@@ -327,8 +331,13 @@ function parseOrder(phrase: Phrase): Command | null {
   // Solo lee: también vale como pregunta.
   if (/^(?:y )?cuanto (?:tiempo )?llevo$/.test(norm)) return { kind: 'llevo' }
 
+  if (/^(?:como esta el clima|que clima hace|el clima)$/.test(norm)) return { kind: 'rutina', action: 'clima' }
+
   // Lo que sigue tiene efectos: una pregunta no es una orden.
   if (/[¿?]/.test(phrase.text)) return null
+
+  const routine = ROUTINES.find(([, pattern]) => pattern.test(norm))
+  if (routine) return { kind: 'rutina', action: routine[0] }
 
   const planner = parsePlanner(order)
   if (planner) return planner

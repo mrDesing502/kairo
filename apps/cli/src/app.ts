@@ -24,6 +24,7 @@ import {
   parseCommand,
   rankTasks,
   readDuration,
+  readRoutineRequest,
   startOfDay,
   taskSchema,
   wallClock,
@@ -34,6 +35,7 @@ import {
   type Device,
   type OrderQueue,
   type Outbox,
+  type RoutineAction,
   type Store,
   type SyncState,
   type Task,
@@ -45,6 +47,7 @@ import { describeTask, elapsedText } from './format.js'
 import { createFlow, type FlowQuestion, type FlowReply } from './flow.js'
 import { createFocusCommands } from './focus.js'
 import { createOrderCommands, type OrderQuestion, type OrderReply } from './orders.js'
+import { createOwnRoutineCommands, type OwnRoutineQuestion } from './own-routines.js'
 import { planNotice, planOrder, readjustPlan, showPlan } from './plan.js'
 import { createProposalCommands, type ProposalQuestion } from './proposal.js'
 import { createRoutineCommands, type RoutineQuestion, type RoutineReply } from './routine.js'
@@ -125,6 +128,7 @@ type Question =
   | AccessQuestion
   | ProposalQuestion
   | FlowQuestion
+  | OwnRoutineQuestion
 
 const HELP = `Escribe lo que necesites, por ejemplo:
   anota pagar la luz mañana
@@ -141,11 +145,14 @@ const HELP = `Escribe lo que necesites, por ejemplo:
   divide el informe en partes (al proponer o dividir puedes añadir «con Opus»)
   en <proyecto>, <pedido> (hasta el push, paso a paso; admite «con Opus» al final)
   cómo va el trabajo · sigue con el trabajo · deja el trabajo
+  buenos días · buenas noches · mis prioridades · mis sugerencias · qué clima hace
+  cuando diga modo estudio: empiezo leer, qué sigue · mis rutinas · deja la rutina
 Comandos: /entrar /sync /estado /lista /archivar <texto> /ayuda /salir
 Horario: /horario [25/5|50/10] · /enfoque [aceptar]
 Rutina: /iniciar-dia · /prioridades · /plan [reajustar] · /plan proponer · /cierre
   /sugerencias [leer <archivo> [@proyecto] | aceptar <n> | descartar <n>]
   /clima [ciudad <nombre> | elegir <n> | quitar]: el clima de tu ciudad
+  /rutinas [quitar <n>]: tus rutinas propias
 Órdenes para que trabajen tus computadoras:
   /pedir [correo:|documento:|evento:] [@proyecto] <texto>
     Claude trabaja en @proyecto: una carpeta aprobada con git
@@ -286,6 +293,20 @@ export function createApp(deps: AppDeps) {
   const weather = createWeatherCommands({ local, fetch: morning?.fetch ?? null })
 
   const access = createAccessCommands({ store, local, history, dataFolder, clock, now, baseDir, syncLater })
+
+  const own = createOwnRoutineCommands({
+    local,
+    now,
+    announce: announce && ((text) => announce(printable(text))),
+    waiting: () => question !== null,
+    // Cada paso va por el mismo camino que si se escribiera.
+    run: async (step) => (step.startsWith('/') ? (await command(step)).text : phrase(step)),
+  })
+
+  function ownReply({ text, ask }: { text: string; ask?: OwnRoutineQuestion }): string {
+    if (ask) question = ask
+    return text
+  }
 
   /** Preguntas cuya respuesta es un secreto. */
   const SECRET: Question['kind'][] = ['clave', 'clave-nueva', 'clave-repetida', 'clave-comando', 'clave-sesion']
@@ -596,6 +617,8 @@ export function createApp(deps: AppDeps) {
         return { text: await routine.suggestions(line.slice(name.length).trim()) }
       case '/clima':
         return { text: await weather.run(line.slice(name.length).trim()) }
+      case '/rutinas':
+        return { text: await own.command(argument) }
       case '/carpetas':
         return accessReply(await access.folders(line.slice(name.length).trim()))
       case '/vault':
@@ -643,7 +666,25 @@ export function createApp(deps: AppDeps) {
     }
   }
 
+  /** Las frases fijas: lo mismo que su comando. */
+  async function fixed(action: RoutineAction): Promise<string> {
+    switch (action) {
+      case 'saludo':
+        return routineReply(await routine.start()).text
+      case 'cierre':
+        return routineReply(await routine.closing()).text
+      case 'prioridades':
+        return routineReply(await routine.priorities()).text
+      case 'sugerencias':
+        return routine.suggestions('')
+      case 'clima':
+        return weather.run('')
+    }
+  }
+
   async function phrase(line: string): Promise<string> {
+    const managed = await own.say(line)
+    if (managed) return ownReply(managed)
     // «en <proyecto>, …» solo es del flujo si la carpeta está aprobada; si no, sigue como siempre.
     const flowed = await flow.say(line)
     if (flowed) return flowReply(flowed).text
@@ -686,8 +727,15 @@ export function createApp(deps: AppDeps) {
       case 'dividir':
         // Antes de preguntar cuál: sin Claude no hay nada que dividir.
         return proposals.unavailable() ?? choose({ dividir: parsed.opus ? 'opus' : 'sonnet' }, parsed.query)
-      case 'desconocido':
-        return unknown(line)
+      case 'rutina':
+        return fixed(parsed.action)
+      case 'desconocido': {
+        // Una pregunta no ejecuta nada.
+        const found = /[¿?]/.test(line) ? null : await own.find(line)
+        if (found && 'steps' in found) return own.start(found)
+        const asked = unknown(line)
+        return found ? `${found.warning}\n${asked}` : asked
+      }
     }
   }
 
@@ -751,6 +799,10 @@ export function createApp(deps: AppDeps) {
         const reply = await proposals.answer(pending, line)
         return reply && { text: proposed(reply) }
       }
+      case 'rutina-guardar': {
+        const text = await own.answer(pending, line)
+        return text === null ? null : { text }
+      }
       case 'guardar':
         if (/^(s|si|sí)$/i.test(line)) return { text: await create({ title: pending.title }) }
         return /^(n|no)$/i.test(line) ? { text: 'No lo guardé.' } : null
@@ -763,16 +815,32 @@ export function createApp(deps: AppDeps) {
     }
   }
 
-  async function respond(raw: string): Promise<Reply> {
-    const pending = question
-    question = null
-    if (pending) {
-      const reply = await answer(pending, raw)
-      if (reply) return reply
-    }
+  /** Una línea nueva: comando o frase. */
+  async function order(raw: string): Promise<Reply> {
     const line = raw.trim()
     if (line === '') return { text: '' }
     return line.startsWith('/') ? command(line) : { text: await phrase(line) }
+  }
+
+  async function respond(raw: string): Promise<Reply> {
+    const pending = question
+    question = null
+    // Con una rutina a medias: «deja la rutina» la corta, aunque haya una pregunta.
+    if (own.running() && readRoutineRequest(raw)?.kind === 'dejar') return { text: own.leave() }
+    if (pending) {
+      let reply: Reply | null
+      try {
+        reply = await answer(pending, raw)
+      } catch (error) {
+        own.forget()
+        throw error
+      }
+      if (reply) return { ...reply, text: await own.resume(reply.text) }
+    }
+    // La línea no contestó: la rutina a medias se deja.
+    const left = own.running() ? own.leave() : ''
+    const reply = await order(raw)
+    return left ? { ...reply, text: `${left}\n${reply.text}` } : reply
   }
 
   // Órdenes y tics de uno en uno.

@@ -106,7 +106,14 @@ Límites: solo en la CLI, no en el teléfono ni con `--ahora` o `--sin-trabajo`,
 
 Límites: solo en la CLI. Con `--ahora` no sale a la red y en el teléfono no llama a Claude. Las fuentes están fijas en el código y el pronóstico usa la hora de Guatemala. Solo se manda a Claude el titular, así que el resumen no dice más que él. Donde no se ha dado el saludo completo porque el día es de otro equipo, cada `/iniciar-dia` vuelve a leer las fuentes sin mostrarlas. Probado con pruebas automáticas y una vez en la PC contra los tres RSS, Open-Meteo («Antigua Guatemala») y Claude real, también en la CLI: `/clima` con una y con varias coincidencias, el saludo completo, el segundo sin noticias y `--ahora` sin red. Los fallos de red, el tope de tamaño y el plazo, solo simulados.
 
-- [ ] Rutinas por frase.
+### Tarea 12: Rutinas por frase — `feature/rutinas-por-frase`
+
+- [x] Una frase lanza una rutina, fija o propia.
+
+«Buenos días», «buenas noches», «mis prioridades», «mis sugerencias» y «qué clima hace» hacen lo mismo que su comando. «cuando diga modo estudio: empiezo leer, qué sigue» crea una rutina propia tras confirmar; los pasos se separan por «;» o, si no hay, por comas y «luego». Al decir su nombre se ejecutan en orden, cada uno marcado con `▸`; si un paso pregunta algo, la rutina espera la respuesta, y con otra orden o «deja la rutina» se deja. Los pasos salen de una lista cerrada que se comprueba al crear y otra vez antes de ejecutar: frases cotidianas de Kairo y algunos comandos de consulta y del día. Nunca trabajo en proyectos, commit, push, ejecutar, aprobar, permisos ni otra rutina. `mis rutinas` o `/rutinas` las lista, y «borra la rutina …» o `/rutinas quitar <n>` las borra.
+
+Límites: 20 rutinas, 10 pasos y 500 caracteres por definición. Quedan solo en este equipo, sin sincronizar; la rutina a medias no sobrevive al cerrar Kairo. Ejecutarlas y gestionarlas solo va en la CLI: el teléfono responde que eso es de la computadora. Probado con pruebas automáticas y una vez en la PC con la CLI y `--ahora`, sin nube, red ni Claude: crear, ejecutar con una pregunta intermedia, listar y borrar. No se probó en el teléfono.
+
 - [ ] Conexión con Boost IA por su servidor local.
 
 ## En pausa
