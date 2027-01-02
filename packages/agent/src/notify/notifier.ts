@@ -5,7 +5,7 @@ const TIMEOUT_MS = 10_000
 
 export type Notice = { title: string; body: string }
 
-export type Notifier = {
+export interface Notifier {
   /** No espera a que se muestre. */
   show(notice: Notice): void
   /** Los fallos desde la última vez. */

@@ -18,7 +18,7 @@ const entrySchema = z.object({
 export type HistoryEntry = z.infer<typeof entrySchema>
 
 /** Solo se añade: no hay forma de editar ni borrar. */
-export type History = {
+export interface History {
   add(entry: HistoryEntry): void
   /** Lo más reciente primero. */
   list(limit: number): HistoryEntry[]
