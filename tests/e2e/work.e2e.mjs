@@ -11,7 +11,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath, URL } from 'node:url'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { queueClient } from '../../apps/cli/dist/queue-client.js'
-import { createProjectWork, createSessionKey, createSqliteStore, createWorker } from '../../packages/agent/dist/index.js'
+import { createProjectWork, createSessionKey, SqliteStore, createWorker } from '../../packages/agent/dist/index.js'
 import { createSupabaseQueue } from '../../packages/core/dist/index.js'
 
 const CLI = fileURLToPath(new URL('../../apps/cli/dist/index.js', import.meta.url))
@@ -72,7 +72,7 @@ async function work(mark, run = greet, sessionKey = undefined) {
   const client = createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } })
   const { error } = await client.auth.signInWithPassword({ email, password })
   if (error) throw new Error(`No pude entrar: ${error.message}`)
-  const store = createSqliteStore(join(data, 'kairo.sqlite'))
+  const store = new SqliteStore(join(data, 'kairo.sqlite'))
   const seen = []
   const history = { add: (entry) => seen.push(`${entry.action} ${entry.outcome}`) }
   const { execute } = createProjectWork({

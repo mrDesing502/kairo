@@ -146,9 +146,18 @@ Reorganiza el código sin cambiar lo que hace, una pieza por commit. Después de
 
 Límite: las 21 pruebas omitidas incluyen las del OpenBoard real, que no se corrieron.
 
+### Tarea 16: Adaptadores como clases — `refactor/adaptadores-como-clases`
+
+- [x] `SqliteStore`, `SupabaseRemote`, `OpenboardClient`, `MacNotifier` y `WindowsNotifier` son clases y se crean con `new`; ya no existen sus funciones `create…`. Los dos avisos comparten la clase base `ProcessNotifier`.
+- [x] La bandeja de órdenes sin enviar tiene su propia clase, `SqliteOutbox`.
+- [x] Las mismas pruebas que antes: 2292 pasan y 21 se omiten.
+
+Ojo: los métodos de una clase no se pueden pasar sueltos (`store.list`), porque pierden `this`; hay que llamarlos desde el objeto.
+
+Límite: no se corrieron las pruebas con el OpenBoard real ni las de punta a punta con Supabase.
+
 ### Tareas siguientes
 
-- [ ] Tarea 16: adaptadores como clases (`SqliteStore`, `SupabaseRemote`, `OpenboardClient`, `MacNotifier`).
 - [ ] Tarea 17: servicios como clases (`TaskService`, `SyncService`, `ReminderService`, `PlannerService`).
 - [ ] Tarea 18: dividir `app.ts`, una clase por comando con la interfaz `Command`.
 - [ ] Tarea 19: crear y conectar todo en un solo lugar al arrancar.

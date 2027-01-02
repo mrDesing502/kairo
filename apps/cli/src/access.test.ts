@@ -1,4 +1,4 @@
-import { createSqliteStore } from '@kairo/agent'
+import { SqliteStore } from '@kairo/agent'
 import { createClock, readPreferences, type Device } from '@kairo/core'
 import { createHash } from 'node:crypto'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
@@ -14,13 +14,13 @@ const project = join(base, 'mi proyecto')
 const vault = join(base, 'mi vault')
 for (const folder of [data, project, vault]) mkdirSync(folder)
 
-const stores: ReturnType<typeof createSqliteStore>[] = []
+const stores: SqliteStore[] = []
 let files = 0
 afterEach(() => stores.splice(0).forEach((store) => store.close()))
 afterAll(() => rmSync(base, { recursive: true, force: true }))
 
 function setup(device: Device = 'pc') {
-  const store = createSqliteStore(join(data, `${(files += 1)}.sqlite`))
+  const store = new SqliteStore(join(data, `${(files += 1)}.sqlite`))
   stores.push(store)
   const app = createApp({
     store, local: store.local, history: store.history, dataFolder: data, clock: createClock(device, () => NOW.getTime()),

@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { createOpenboardClient, type OpenboardClient } from './client.js'
+import { OpenboardClient } from './client.js'
 
 const program = process.env.OPENBOARD_TEST_BIN ?? ''
 
@@ -31,14 +31,14 @@ describe.skipIf(!program)('OpenBoard real', () => {
     writeFileSync(store, '')
     // Las carpetas personales apuntan a la temporal: el tablero por defecto queda fuera de alcance.
     env = { ...process.env, HOME: folder, USERPROFILE: folder, APPDATA: folder, LOCALAPPDATA: folder, XDG_DATA_HOME: folder }
-    api = createOpenboardClient({ program, store, env })
+    api = new OpenboardClient({ program, store, env })
     await api.check()
     key = (await api.createProject('Banco de pruebas')).key
   })
   afterAll(() => rmSync(folder, { recursive: true, force: true, maxRetries: 5 }))
 
   it('sin archivo de tablero avisa', async () => {
-    const missing = createOpenboardClient({ program, store: join(folder, 'no.db'), env })
+    const missing = new OpenboardClient({ program, store: join(folder, 'no.db'), env })
     await expect(missing.check()).rejects.toMatchObject({ code: 'sin_tablero' })
   })
 

@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
-import { createOpenboardClient, findOpenboard, OpenboardError, runProcess, type Ran, type Run } from './client.js'
+import { OpenboardClient, findOpenboard, OpenboardError, runProcess, type Ran, type Run } from './client.js'
 import type { Agreed } from './schemas.js'
 
 const PROGRAM = join(tmpdir(), 'openboard')
@@ -24,7 +24,7 @@ const batched = (...answers: unknown[]) => ran({ calls: answers.length, answers 
 
 function fake(...replies: Ran[]) {
   const run = vi.fn<Run>(async () => replies.shift() ?? ran(''))
-  const api = createOpenboardClient({ program: PROGRAM, run })
+  const api = new OpenboardClient({ program: PROGRAM, run })
   /** Las llamadas del lote número `n`. */
   const calls = (n = 0): { tool: string; args: Record<string, unknown> }[] =>
     String(run.mock.calls[n]?.[2].input).trim().split('\n').map((line) => JSON.parse(line))
@@ -38,7 +38,7 @@ async function errorOf(promise: Promise<unknown>): Promise<OpenboardError> {
   return error
 }
 
-describe('createOpenboardClient · lecturas', () => {
+describe('OpenboardClient · lecturas', () => {
   it('comprueba el soporte con connector-state, sin preguntar la versión', async () => {
     const { run, api } = fake(ran(STATE))
     await expect(api.check()).resolves.toBeUndefined()
@@ -93,7 +93,7 @@ describe('createOpenboardClient · lecturas', () => {
   })
 })
 
-describe('createOpenboardClient · escrituras', () => {
+describe('OpenboardClient · escrituras', () => {
   it('crea un proyecto por la entrada estándar', async () => {
     const { run, api, calls } = fake(batched(PROJECT))
     await expect(api.createProject('Banco')).resolves.toEqual(PROJECT)
@@ -205,9 +205,9 @@ describe('createOpenboardClient · escrituras', () => {
   })
 })
 
-type Api = ReturnType<typeof createOpenboardClient>
+type Api = OpenboardClient
 
-describe('createOpenboardClient · errores', () => {
+describe('OpenboardClient · errores', () => {
   it.each([
     ['no se pudo lanzar', ran('', { end: 'no_inicio', code: null }), 'no_instalado'],
     ['tiempo agotado', ran('', { end: 'tiempo', code: null }), 'sin_respuesta'],
@@ -236,19 +236,19 @@ describe('createOpenboardClient · errores', () => {
     const run: Run = async () => {
       throw new Error('Command failed: openboard privado')
     }
-    const api = createOpenboardClient({ program: PROGRAM, run })
+    const api = new OpenboardClient({ program: PROGRAM, run })
     expect((await errorOf(api.projects())).code).toBe('no_instalado')
   })
 
   it('exige rutas absolutas para el programa y el tablero', () => {
-    expect(() => createOpenboardClient({ program: 'openboard' })).toThrowError(expect.objectContaining({ code: 'no_instalado' }))
-    expect(() => createOpenboardClient({ program: PROGRAM, store: 'b.db' })).toThrowError(
+    expect(() => new OpenboardClient({ program: 'openboard' })).toThrowError(expect.objectContaining({ code: 'no_instalado' }))
+    expect(() => new OpenboardClient({ program: PROGRAM, store: 'b.db' })).toThrowError(
       expect.objectContaining({ code: 'datos_invalidos' }),
     )
   })
 
   it('un programa que no existe es «no_instalado»', async () => {
-    const api = createOpenboardClient({ program: join(tmpdir(), 'no-existe', 'openboard.exe') })
+    const api = new OpenboardClient({ program: join(tmpdir(), 'no-existe', 'openboard.exe') })
     expect((await errorOf(api.check())).code).toBe('no_instalado')
   })
 })
@@ -261,8 +261,8 @@ describe('entorno del hijo', () => {
       ANTHROPIC_API_KEY: 'privado', OPENBOARD_STORE: 'otro', OPENBOARD_ACTOR: 'otro', OTRA: 'x', TEMP: undefined,
     }
     const store = join(tmpdir(), 'b.db')
-    await createOpenboardClient({ program: PROGRAM, store, env, run }).check()
-    await createOpenboardClient({ program: PROGRAM, env, run }).check()
+    await new OpenboardClient({ program: PROGRAM, store, env, run }).check()
+    await new OpenboardClient({ program: PROGRAM, env, run }).check()
     const base = { Path: 'p', HOME: 'h', SystemRoot: 's', LANG: 'es', OPENBOARD_ACTOR: 'kairo' }
     expect(run.mock.calls[0]?.[2].env).toEqual({ ...base, OPENBOARD_STORE: store })
     expect(run.mock.calls[1]?.[2].env).toEqual(base)
@@ -286,7 +286,7 @@ describe('runProcess', () => {
 
   it('corta un proceso que no termina', async () => {
     const run: Run = (_program, _args, given) => node('setInterval(()=>{},1000)', { timeoutMs: given.timeoutMs })
-    const api = createOpenboardClient({ program: PROGRAM, run, timeoutMs: 300 })
+    const api = new OpenboardClient({ program: PROGRAM, run, timeoutMs: 300 })
     expect((await errorOf(api.projects())).code).toBe('sin_respuesta')
   })
 

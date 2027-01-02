@@ -16,32 +16,46 @@ export type NotifierOptions = { env?: Record<string, string | undefined>; run?: 
 
 export const clean = (text: string) => text.replace(/\p{Cc}/gu, ' ')
 
-export function createProcessNotifier(
-  { program, passedEnv, failed, command }: {
-    program: string
-    /** Lo único del entorno que recibe el programa: ningún secreto de Kairo. */
-    passedEnv: string[]
-    failed: string
-    command: (notice: Notice) => { args: string[]; input?: string }
-  },
-  { env = process.env, run = runProcess }: NotifierOptions,
-): Notifier {
-  const passed = Object.fromEntries(
-    passedEnv.flatMap((name) => (env[name] === undefined ? [] : [[name, env[name]]])),
-  ) as Record<string, string>
-  let failing = false
-  const pending: string[] = []
+export abstract class ProcessNotifier implements Notifier {
+  private readonly program: string
+  private readonly failed: string
+  private readonly run: Run
+  private readonly passed: Record<string, string>
+  private failing = false
+  private readonly pending: string[] = []
 
-  async function send(notice: Notice) {
-    const { args, input } = command(notice)
-    const { end, code } = await run(program, args, { env: passed, timeoutMs: TIMEOUT_MS, input })
-    const ok = end === 'fin' && code === 0
-    if (!ok && !failing) pending.push(failed)
-    failing = !ok
+  constructor(
+    { program, passedEnv, failed }: {
+      program: string
+      /** Lo único del entorno que recibe el programa: ningún secreto de Kairo. */
+      passedEnv: string[]
+      failed: string
+    },
+    { env = process.env, run = runProcess }: NotifierOptions,
+  ) {
+    this.program = program
+    this.failed = failed
+    this.run = run
+    this.passed = Object.fromEntries(
+      passedEnv.flatMap((name) => (env[name] === undefined ? [] : [[name, env[name]]])),
+    ) as Record<string, string>
   }
 
-  return {
-    show: (notice) => void send(notice),
-    notices: () => pending.splice(0),
+  protected abstract command(notice: Notice): { args: string[]; input?: string }
+
+  private async send(notice: Notice) {
+    const { args, input } = this.command(notice)
+    const { end, code } = await this.run(this.program, args, { env: this.passed, timeoutMs: TIMEOUT_MS, input })
+    const ok = end === 'fin' && code === 0
+    if (!ok && !this.failing) this.pending.push(this.failed)
+    this.failing = !ok
+  }
+
+  show(notice: Notice): void {
+    void this.send(notice)
+  }
+
+  notices(): string[] {
+    return this.pending.splice(0)
   }
 }

@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { afterAll, describe, expect, it } from 'vitest'
-import { createSqliteStore } from './sqlite-store.js'
+import { SqliteStore } from './sqlite-store.js'
 
 const root = mkdtempSync(join(tmpdir(), 'kairo-history-'))
 afterAll(() => rmSync(root, { recursive: true, force: true }))
@@ -13,12 +13,12 @@ const entry = { at: '2026-12-28T05:00:00.000Z', orderId: null, action: 'carpeta-
 describe('historial', () => {
   it('solo añade y lista lo más reciente primero, también al reabrir', () => {
     const path = join(root, 'a.sqlite')
-    const first = createSqliteStore(path)
+    const first = new SqliteStore(path)
     first.history.add(entry)
     first.history.add({ ...entry, orderId: 'o1', action: 'leer' })
     expect(Object.keys(first.history).sort()).toEqual(['add', 'list'])
     first.close()
-    const again = createSqliteStore(path)
+    const again = new SqliteStore(path)
     expect(again.history.list(10).map((each) => [each.action, each.orderId])).toEqual([
       ['leer', 'o1'],
       ['carpeta-agregar', null],
@@ -29,7 +29,7 @@ describe('historial', () => {
   })
 
   it('deja los textos en una línea, sin controles y recortados', () => {
-    const store = createSqliteStore(join(root, 'b.sqlite'))
+    const store = new SqliteStore(join(root, 'b.sqlite'))
     store.history.add({
       ...entry, action: 'a'.repeat(500), target: `hola\r\n\tmundo\u001b[31m\u202e  fin`, outcome: '😀'.repeat(1000),
     })
@@ -43,13 +43,13 @@ describe('historial', () => {
 
   it('aparece al abrir una base anterior sin perder datos', async () => {
     const path = join(root, 'c.sqlite')
-    const first = createSqliteStore(path)
+    const first = new SqliteStore(path)
     await first.local.set('algo', 'valor')
     first.close()
     const raw = new DatabaseSync(path)
     raw.exec('DROP TABLE history')
     raw.close()
-    const again = createSqliteStore(path)
+    const again = new SqliteStore(path)
     expect(again.history.list(5)).toEqual([])
     expect(await again.local.get('algo')).toBe('valor')
     again.close()

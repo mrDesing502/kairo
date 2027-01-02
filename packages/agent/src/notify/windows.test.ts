@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { Ran, Run } from '../openboard/client.js'
-import { createWindowsNotifier } from './windows.js'
+import { WindowsNotifier } from './windows.js'
 
 const OK: Ran = { end: 'fin', code: 0, stdout: '', stderr: '' }
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
@@ -8,7 +8,7 @@ const ENV = { SystemRoot: 'D:\\Win', TEMP: 'D:\\t', SUPABASE_URL: 'https://x', N
 
 async function sent(notice: { title: string; body: string }) {
   const run = vi.fn<Run>(async () => OK)
-  createWindowsNotifier({ run, env: ENV }).show(notice)
+  new WindowsNotifier({ run, env: ENV }).show(notice)
   await settle()
   const [program = '', args = [], options] = run.mock.calls[0] ?? []
   const input = JSON.parse(Buffer.from(options?.input ?? '', 'base64').toString('utf8')) as typeof notice
@@ -38,7 +38,7 @@ describe('avisos de Windows', () => {
   })
 
   it('si Windows los tiene apagados lo dice una vez, sin el texto de la tarea', async () => {
-    const notifier = createWindowsNotifier({ run: async () => ({ ...OK, code: 3 }), env: ENV })
+    const notifier = new WindowsNotifier({ run: async () => ({ ...OK, code: 3 }), env: ENV })
     const seen: string[][] = []
     for (let n = 0; n < 2; n += 1) {
       notifier.show({ title: 'a', body: 'privado' })

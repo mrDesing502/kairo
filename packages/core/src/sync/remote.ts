@@ -56,11 +56,13 @@ const seqOf = (row: unknown): number => {
   return typeof seq === 'number' && Number.isSafeInteger(seq) ? seq : 0
 }
 
-export function createSupabaseRemote(client: RpcClient): Remote {
-  async function call(fn: string, args: Record<string, unknown>): Promise<unknown> {
+export class SupabaseRemote implements Remote {
+  constructor(private readonly client: RpcClient) {}
+
+  private async call(fn: string, args: Record<string, unknown>): Promise<unknown> {
     let result: RpcResult
     try {
-      result = await client.rpc(fn, args)
+      result = await this.client.rpc(fn, args)
     } catch (error) {
       throw new RemoteError('sin_conexion', String(error))
     }
@@ -69,21 +71,21 @@ export function createSupabaseRemote(client: RpcClient): Remote {
     return data
   }
 
-  return {
-    async now() {
-      const data = await call('server_now', {})
-      if (typeof data !== 'number' || !Number.isSafeInteger(data) || data < 0) {
-        throw new RemoteError('otro', 'Respuesta inesperada al pedir la hora')
-      }
-      return data
-    },
-    async push(records) {
-      await call('push_records', { p_records: records })
-    },
-    async pull(after) {
-      const data = await call('pull_records', { p_after: after, p_limit: PAGE })
-      if (!Array.isArray(data)) throw new RemoteError('otro', 'Respuesta inesperada al descargar')
-      return { records: data.map(toRecord), cursor: data.reduce<number>((max, row) => Math.max(max, seqOf(row)), after) }
-    },
+  async now(): Promise<number> {
+    const data = await this.call('server_now', {})
+    if (typeof data !== 'number' || !Number.isSafeInteger(data) || data < 0) {
+      throw new RemoteError('otro', 'Respuesta inesperada al pedir la hora')
+    }
+    return data
+  }
+
+  async push(records: AnyRec[]): Promise<void> {
+    await this.call('push_records', { p_records: records })
+  }
+
+  async pull(after: number): Promise<{ records: unknown[]; cursor: number }> {
+    const data = await this.call('pull_records', { p_after: after, p_limit: PAGE })
+    if (!Array.isArray(data)) throw new RemoteError('otro', 'Respuesta inesperada al descargar')
+    return { records: data.map(toRecord), cursor: data.reduce<number>((max, row) => Math.max(max, seqOf(row)), after) }
   }
 }

@@ -1,17 +1,17 @@
 import {
-  createMacNotifier,
   createN8nClient,
   createOpenboardBridge,
-  createOpenboardClient,
   createProjectWork,
   createSessionKey,
-  createSqliteStore,
-  createWindowsNotifier,
   createWorker,
   dataDir,
   findOpenboard,
+  MacNotifier,
+  OpenboardClient,
   readEnv,
   runClaude,
+  SqliteStore,
+  WindowsNotifier,
   type SessionKey,
 } from '@kairo/agent'
 import { createClock, createSupabaseQueue, DEVICES, type OrderQueue } from '@kairo/core'
@@ -72,7 +72,7 @@ async function main() {
   // `npm run` cambia de carpeta: las rutas relativas son respecto a donde se escribió la orden.
   const folder = datos ? resolve(process.env.INIT_CWD ?? '', datos) : dataDir(process.platform, process.env, homedir())
   mkdirSync(folder, { recursive: true })
-  const store = createSqliteStore(join(folder, 'kairo.sqlite'))
+  const store = new SqliteStore(join(folder, 'kairo.sqlite'))
   const clock = createClock(device, Date.now, (await store.lastStamp()) ?? undefined)
   clock.seeServerTime(await store.serverTime())
 
@@ -128,15 +128,15 @@ async function main() {
     const program = findOpenboard({ platform: process.platform, home: homedir(), configured: env.openboard })
     const bridge = program
       ? createOpenboardBridge({
-          api: createOpenboardClient({ program }), store, clock, device, now: () => new Date(), newId: randomUUID,
+          api: new OpenboardClient({ program }), store, clock, device, now: () => new Date(), newId: randomUUID,
         })
       : null
     board = createBoardControl(bridge && bridge.pass)
   }
   // Con la hora simulada los avisos son de mentira: solo salen en la terminal.
   const systemNotifier = () => {
-    if (device === 'mac' && process.platform === 'darwin') return createMacNotifier()
-    if (device === 'pc' && process.platform === 'win32') return createWindowsNotifier()
+    if (device === 'mac' && process.platform === 'darwin') return new MacNotifier()
+    if (device === 'pc' && process.platform === 'win32') return new WindowsNotifier()
     return undefined
   }
   const notifier = simulation ? undefined : systemNotifier()
