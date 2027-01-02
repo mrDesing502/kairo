@@ -24,3 +24,10 @@ export function stripWake(whole: Phrase): Phrase {
   const awake = skip(whole, WAKE)?.rest ?? whole
   return skip(awake, PLEASE)?.rest ?? awake
 }
+
+/** La frase sin signos de apertura, puntuación final ni «por favor». */
+export function bare(phrase: Phrase): Phrase {
+  const start = /^(?:[\s¿¡]|por favor[\s,]+)*/.exec(phrase.norm)?.[0].length ?? 0
+  const body = slice(phrase, start)
+  return slice(body, 0, body.norm.replace(/(?:[\s.,;:!?]|(?<=[\s,])por favor)+$/, '').length)
+}
